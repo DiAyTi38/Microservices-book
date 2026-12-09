@@ -1,0 +1,24 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: catalog-inventory-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${CATALOG_DB_NAME:pandora_catalog_db}
+    username: ${CATALOG_DB_USER:catalog_user}
+    password: ${CATALOG_DB_PASS:ChangeMe_CatalogPass_2026!}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

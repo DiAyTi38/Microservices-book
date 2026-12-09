@@ -1,0 +1,32 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: borrowing-reservation-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${BORROWING_DB_NAME:pandora_borrowing_db}
+    username: ${BORROWING_DB_USER:borrowing_user}
+    password: ${BORROWING_DB_PASS:ChangeMe_BorrowingPass_2026!}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+
+app:
+  services:
+    identity-url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+    catalog-url: ${CATALOG_SERVICE_URL:http://localhost:8082}
+    notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8085}
+  security:
+    internal-api-secret: ${INTERNAL_API_SECRET:ChangeMe_InternalServiceSecret_2026!}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

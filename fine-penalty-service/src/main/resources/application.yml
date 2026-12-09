@@ -1,0 +1,31 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: fine-penalty-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${FINE_DB_NAME:pandora_fine_db}
+    username: ${FINE_DB_USER:fine_user}
+    password: ${FINE_DB_PASS:ChangeMe_FinePass_2026!}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+
+app:
+  services:
+    identity-url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+    borrowing-url: ${BORROWING_SERVICE_URL:http://localhost:8083}
+  security:
+    internal-api-secret: ${INTERNAL_API_SECRET:ChangeMe_InternalServiceSecret_2026!}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

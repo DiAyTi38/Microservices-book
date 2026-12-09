@@ -1,0 +1,41 @@
+services:
+  pandora-postgres:
+    image: postgres:16-alpine
+    container_name: pandora-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pandora_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
+      POSTGRES_DB: postgres
+      TZ: Asia/Ho_Chi_Minh
+      PGTZ: Asia/Ho_Chi_Minh
+      # Service database credentials passed into init-dbs.sh (first-boot only)
+      IDENTITY_DB_NAME: ${IDENTITY_DB_NAME:-pandora_identity_db}
+      IDENTITY_DB_USER: ${IDENTITY_DB_USER:-identity_user}
+      IDENTITY_DB_PASS: ${IDENTITY_DB_PASS:?IDENTITY_DB_PASS is required in .env}
+      CATALOG_DB_NAME: ${CATALOG_DB_NAME:-pandora_catalog_db}
+      CATALOG_DB_USER: ${CATALOG_DB_USER:-catalog_user}
+      CATALOG_DB_PASS: ${CATALOG_DB_PASS:?CATALOG_DB_PASS is required in .env}
+      BORROWING_DB_NAME: ${BORROWING_DB_NAME:-pandora_borrowing_db}
+      BORROWING_DB_USER: ${BORROWING_DB_USER:-borrowing_user}
+      BORROWING_DB_PASS: ${BORROWING_DB_PASS:?BORROWING_DB_PASS is required in .env}
+      FINE_DB_NAME: ${FINE_DB_NAME:-pandora_fine_db}
+      FINE_DB_USER: ${FINE_DB_USER:-fine_user}
+      FINE_DB_PASS: ${FINE_DB_PASS:?FINE_DB_PASS is required in .env}
+      NOTIFICATION_DB_NAME: ${NOTIFICATION_DB_NAME:-pandora_notification_db}
+      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:-notification_user}
+      NOTIFICATION_DB_PASS: ${NOTIFICATION_DB_PASS:?NOTIFICATION_DB_PASS is required in .env}
+    volumes:
+      - pandora_pg_data:/var/lib/postgresql/data
+      - ./docker/init-dbs.sh:/docker-entrypoint-initdb.d/01-init-dbs.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pandora_admin} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pandora_pg_data:
+    driver: local

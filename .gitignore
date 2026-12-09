@@ -1,0 +1,35 @@
+# Compiled & build outputs
+target/
+build/
+out/
+*.class
+*.jar
+*.war
+*.ear
+
+# IDE & OS
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.DS_Store
+Thumbs.db
+
+# Environment & Secrets
+.env
+.env.local
+*.env
+!.env.example
+
+# Logs & Temp
+*.log
+logs/
+tmp/
+
+# Docker local volume backups
+docker/pg_data/
+*.sql.bak
