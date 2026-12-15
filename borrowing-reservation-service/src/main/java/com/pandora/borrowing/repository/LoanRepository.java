@@ -1,0 +1,46 @@
+package com.pandora.borrowing.repository;
+
+import com.pandora.borrowing.domain.entity.Loan;
+import com.pandora.borrowing.domain.enums.LoanStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface LoanRepository extends JpaRepository<Loan, Long> {
+
+    long countByPatronIdAndStatus(Long patronId, LoanStatus status);
+
+    boolean existsByPatronIdAndBookIdAndStatus(Long patronId, Long bookId, LoanStatus status);
+
+    boolean existsByCopyBarcodeAndStatus(String copyBarcode, LoanStatus status);
+
+    Optional<Loan> findByCopyBarcodeAndStatus(String copyBarcode, LoanStatus status);
+
+    Page<Loan> findByPatronId(Long patronId, Pageable pageable);
+
+    Page<Loan> findByPatronIdAndStatus(Long patronId, LoanStatus status, Pageable pageable);
+
+    List<Loan> findByPatronIdAndStatusOrderByDueDateAsc(Long patronId, LoanStatus status);
+
+    Page<Loan> findByCardNumber(String cardNumber, Pageable pageable);
+
+    Page<Loan> findByStatus(LoanStatus status, Pageable pageable);
+
+    Page<Loan> findByCardNumberAndStatus(String cardNumber, LoanStatus status, Pageable pageable);
+
+    /**
+     * Loans with status ACTIVE whose dueDate <= cutoffDate (e.g. today - minDaysLate).
+     */
+    List<Loan> findByStatusAndDueDateLessThanEqualOrderByDueDateAsc(LoanStatus status, LocalDate cutoffDate);
+
+    /**
+     * Loans with status ACTIVE whose dueDate == targetDueDate (e.g. today + 2 days).
+     */
+    List<Loan> findByStatusAndDueDateOrderByIdAsc(LoanStatus status, LocalDate targetDueDate);
+}
