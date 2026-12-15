@@ -1,0 +1,309 @@
+package com.pandora.fine.service;
+
+import com.pandora.fine.common.PagedResponse;
+import com.pandora.fine.common.TimeConstants;
+import com.pandora.fine.dto.request.CalculateFineRequest;
+import com.pandora.fine.dto.request.SettleReturnRequest;
+import com.pandora.fine.dto.request.WaiveFineRequest;
+import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
+import com.pandora.fine.dto.response.CalculateFineResponse;
+import com.pandora.fine.dto.response.DashboardStatsResponse;
+import com.pandora.fine.dto.response.FineResponse;
+import com.pandora.fine.dto.response.JobExecutionLogResponse;
+import com.pandora.fine.dto.response.SettleReturnResponse;
+import com.pandora.fine.dto.response.UnpaidSummaryResponse;
+import com.pandora.fine.dto.response.WaiveFineResponse;
+import com.pandora.fine.entity.Fine;
+import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.exception.ApiException;
+import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.integration.gateway.FineIntegrationGateway;
+import com.pandora.fine.repository.FineRepository;
+import com.pandora.fine.repository.JobExecutionLogRepository;
+import com.pandora.fine.repository.PaymentTransactionRepository;
+import com.pandora.fine.security.UserPrincipal;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class FineService {
+
+    private final FineRepository fineRepository;
+    private final PaymentTransactionRepository paymentTransactionRepository;
+    private final JobExecutionLogRepository jobExecutionLogRepository;
+    private final FineCalculator fineCalculator;
+    private final FineIntegrationGateway integrationGateway;
+
+    public CalculateFineResponse calculatePreview(CalculateFineRequest request) {
+        LocalDate referenceDate = request.referenceDate() != null
+                ? request.referenceDate()
+                : TimeConstants.today();
+        FineCalculator.CalculationResult calc = fineCalculator.calculate(request.dueDate(), referenceDate);
+        return new CalculateFineResponse(
+                request.dueDate(),
+                referenceDate,
+                calc.daysLate(),
+                calc.effectiveState(),
+                calc.billableDays(),
+                calc.dailyRate(),
+                calc.amount(),
+                calc.cardLockRequired()
+        );
+    }
+
+    /**
+     * Synchronous settlement called by borrowing-reservation-service (S3) during check-in
+     * before library closing time (22:00). Freezes daysLate & amount based on returnedDate.
+     */
+    @Transactional
+    public SettleReturnResponse settleReturn(SettleReturnRequest request) {
+        FineCalculator.CalculationResult calc = fineCalculator.calculate(request.dueDate(), request.returnedDate());
+        Fine existing = fineRepository.findByLoanId(request.loanId()).orElse(null);
+
+        if (!calc.isFineable()) {
+            if (existing != null) {
+                if (existing.getReturnedDate() == null) {
+                    existing.setReturnedDate(request.returnedDate());
+                    fineRepository.save(existing);
+                }
+                return new SettleReturnResponse(
+                        existing.getId(),
+                        existing.getLoanId(),
+                        existing.getDaysLate(),
+                        existing.getAmount(),
+                        existing.getStatus().name()
+                );
+            }
+            return new SettleReturnResponse(null, request.loanId(), calc.daysLate(), 0L, "NO_FINE");
+        }
+
+        OffsetDateTime now = TimeConstants.now();
+        if (existing != null) {
+            if (existing.getStatus() != FineStatus.UNPAID) {
+                if (existing.getReturnedDate() == null) {
+                    existing.setReturnedDate(request.returnedDate());
+                    fineRepository.save(existing);
+                }
+                return new SettleReturnResponse(
+                        existing.getId(),
+                        existing.getLoanId(),
+                        existing.getDaysLate(),
+                        existing.getAmount(),
+                        existing.getStatus().name()
+                );
+            }
+
+            existing.setReturnedDate(request.returnedDate());
+            existing.setDaysLate(calc.daysLate());
+            existing.setDailyRate(calc.dailyRate());
+            existing.setAmount(calc.amount());
+            existing.setLastCalculatedAt(now);
+            existing.setCardNumber(request.cardNumber());
+            existing.setPatronName(request.patronName());
+            existing.setPatronEmail(request.patronEmail());
+            existing.setBookTitle(request.bookTitle());
+            existing.setCopyBarcode(request.copyBarcode());
+            Fine saved = fineRepository.save(existing);
+            return new SettleReturnResponse(
+                    saved.getId(),
+                    saved.getLoanId(),
+                    saved.getDaysLate(),
+                    saved.getAmount(),
+                    saved.getStatus().name()
+            );
+        }
+
+        Fine newFine = Fine.builder()
+                .loanId(request.loanId())
+                .patronId(request.patronId())
+                .cardNumber(request.cardNumber())
+                .patronName(request.patronName())
+                .patronEmail(request.patronEmail())
+                .bookTitle(request.bookTitle())
+                .copyBarcode(request.copyBarcode())
+                .dueDate(request.dueDate())
+                .returnedDate(request.returnedDate())
+                .daysLate(calc.daysLate())
+                .dailyRate(calc.dailyRate())
+                .amount(calc.amount())
+                .status(FineStatus.UNPAID)
+                .lastCalculatedAt(now)
+                .build();
+        Fine saved = fineRepository.save(newFine);
+
+        if (calc.cardLockRequired()) {
+            try {
+                integrationGateway.lockCardForOverdue(saved.getCardNumber());
+            } catch (Exception ex) {
+                log.warn("Failed to lock card {} during settle-return for loan {}: {}",
+                        saved.getCardNumber(), saved.getLoanId(), ex.getMessage());
+            }
+        }
+
+        return new SettleReturnResponse(
+                saved.getId(),
+                saved.getLoanId(),
+                saved.getDaysLate(),
+                saved.getAmount(),
+                saved.getStatus().name()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<FineResponse> getPatronFines(Long patronId, FineStatus status, Authentication authentication) {
+        enforcePatronOwnership(patronId, authentication);
+        List<Fine> fines = (status != null)
+                ? fineRepository.findByPatronIdAndStatusOrderByCreatedAtDesc(patronId, status)
+                : fineRepository.findByPatronIdOrderByCreatedAtDesc(patronId);
+        return fines.stream().map(FineResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public UnpaidSummaryResponse getUnpaidSummary(Long patronId, Authentication authentication) {
+        enforcePatronOwnership(patronId, authentication);
+        long unpaidCount = fineRepository.countByPatronIdAndStatus(patronId, FineStatus.UNPAID);
+        long totalUnpaidAmount = fineRepository.sumAmountByPatronIdAndStatus(patronId, FineStatus.UNPAID);
+        return new UnpaidSummaryResponse(patronId, unpaidCount, totalUnpaidAmount);
+    }
+
+    @Transactional(readOnly = true)
+    public BatchPatronSummaryResponse getBatchPatronSummaries(List<Long> patronIds) {
+        Map<Long, Long> summaries = new LinkedHashMap<>();
+        for (Long patronId : patronIds) {
+            if (patronId != null) {
+                summaries.put(patronId, 0L);
+            }
+        }
+        if (!summaries.isEmpty()) {
+            List<FineRepository.PatronFineTotalProjection> rows =
+                    fineRepository.sumAmountByPatronIdsAndStatus(summaries.keySet(), FineStatus.UNPAID);
+            for (FineRepository.PatronFineTotalProjection row : rows) {
+                summaries.put(row.getPatronId(), row.getTotalAmount() != null ? row.getTotalAmount() : 0L);
+            }
+        }
+        return new BatchPatronSummaryResponse(summaries);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<FineResponse> searchFines(
+            FineStatus status, Long patronId, String cardNumber, Pageable pageable) {
+        String normalizedCard = (cardNumber != null && !cardNumber.isBlank()) ? cardNumber.trim() : null;
+        Page<FineResponse> page = fineRepository
+                .searchFines(status, patronId, normalizedCard, pageable)
+                .map(FineResponse::from);
+        return PagedResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public FineResponse getFineById(Long fineId) {
+        Fine fine = fineRepository.findById(fineId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
+                        "Fine not found with id: " + fineId));
+        return FineResponse.from(fine);
+    }
+
+    @Transactional
+    public WaiveFineResponse waiveFine(Long fineId, WaiveFineRequest request, Authentication authentication) {
+        Fine fine = fineRepository.findById(fineId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
+                        "Fine not found with id: " + fineId));
+
+        if (fine.getStatus() != FineStatus.UNPAID) {
+            throw new ApiException(HttpStatus.CONFLICT, "FINE_ALREADY_SETTLED",
+                    "Fine " + fineId + " is already in status " + fine.getStatus());
+        }
+
+        fine.setStatus(FineStatus.WAIVED);
+        Fine saved = fineRepository.save(fine);
+        log.info("Fine {} waived by {} with reason: {}", fineId, extractActor(authentication), request.reason());
+
+        long remainingUnpaid = fineRepository.countByPatronIdAndStatus(saved.getPatronId(), FineStatus.UNPAID);
+        boolean cardUnlocked = false;
+        String unlockNote = null;
+
+        if (remainingUnpaid == 0L) {
+            try {
+                integrationGateway.unlockCard(saved.getCardNumber());
+                cardUnlocked = true;
+            } catch (CardExpiredException ex) {
+                unlockNote = "CARD_EXPIRED";
+            } catch (Exception ex) {
+                log.warn("Fine {} waived but failed to unlock card {}: {}",
+                        fineId, saved.getCardNumber(), ex.getMessage());
+                unlockNote = "IDENTITY_SERVICE_UNAVAILABLE";
+            }
+        } else {
+            unlockNote = "REMAINING_UNPAID_FINES";
+        }
+
+        return new WaiveFineResponse(FineResponse.from(saved), remainingUnpaid, cardUnlocked, unlockNote);
+    }
+
+    @Transactional(readOnly = true)
+    public DashboardStatsResponse getDashboardStats() {
+        LocalDate today = TimeConstants.today();
+        OffsetDateTime startOfDay = today.atStartOfDay(TimeConstants.VN_ZONE).toOffsetDateTime();
+        OffsetDateTime endOfDay = today.plusDays(1).atStartOfDay(TimeConstants.VN_ZONE).toOffsetDateTime();
+
+        long totalUnpaidAmount = fineRepository.sumAmountByStatus(FineStatus.UNPAID);
+        long unpaidFineCount = fineRepository.countByStatus(FineStatus.UNPAID);
+        long delinquentPatronCount = fineRepository.countDistinctPatronsByStatus(FineStatus.UNPAID);
+        long totalCollectedToday = paymentTransactionRepository.sumCollectedBetween(startOfDay, endOfDay);
+        long paymentsTodayCount = paymentTransactionRepository.countByPaidAtGreaterThanEqualAndPaidAtLessThan(startOfDay, endOfDay);
+        long totalCollectedAllTime = paymentTransactionRepository.sumTotalCollected();
+        long waivedFineCount = fineRepository.countByStatus(FineStatus.WAIVED);
+
+        JobExecutionLogResponse lastScanJob = jobExecutionLogRepository
+                .findFirstByJobNameOrderByExecutedAtDesc(OverdueScanService.JOB_NAME)
+                .map(JobExecutionLogResponse::from)
+                .orElse(null);
+
+        return new DashboardStatsResponse(
+                totalUnpaidAmount,
+                unpaidFineCount,
+                delinquentPatronCount,
+                totalCollectedToday,
+                paymentsTodayCount,
+                totalCollectedAllTime,
+                waivedFineCount,
+                lastScanJob
+        );
+    }
+
+    /**
+     * Mandatory IDOR protection (BACKEND_ALIGNMENT.md Section 2.3):
+     * A READER can only access their own patronId.
+     */
+    private void enforcePatronOwnership(Long targetPatronId, Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof UserPrincipal principal) {
+            if (principal.isReader() && !principal.id().equals(targetPatronId)) {
+                throw new ApiException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN",
+                        "Readers can only access their own fine records"
+                );
+            }
+        }
+    }
+
+    private String extractActor(Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof UserPrincipal principal) {
+            return principal.username();
+        }
+        return authentication != null ? authentication.getName() : "system";
+    }
+}

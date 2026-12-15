@@ -1,0 +1,190 @@
+package com.pandora.fine.service;
+
+import com.pandora.fine.dto.request.PayFineRequest;
+import com.pandora.fine.dto.response.PayFineResponse;
+import com.pandora.fine.entity.Fine;
+import com.pandora.fine.entity.PaymentTransaction;
+import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.enums.PaymentMethod;
+import com.pandora.fine.exception.ApiException;
+import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.exception.DownstreamServiceException;
+import com.pandora.fine.integration.gateway.FineIntegrationGateway;
+import com.pandora.fine.repository.FineRepository;
+import com.pandora.fine.repository.PaymentTransactionRepository;
+import com.pandora.fine.security.RoleName;
+import com.pandora.fine.security.UserPrincipal;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class PaymentServiceTest {
+
+    @Mock
+    private FineRepository fineRepository;
+    @Mock
+    private PaymentTransactionRepository paymentTransactionRepository;
+    @Mock
+    private FineIntegrationGateway integrationGateway;
+
+    private PaymentService paymentService;
+    private Authentication librarianAuth;
+
+    @BeforeEach
+    void setUp() {
+        paymentService = new PaymentService(fineRepository, paymentTransactionRepository, integrationGateway);
+        UserPrincipal librarian = new UserPrincipal(1L, "librarian", RoleName.LIBRARIAN, null);
+        librarianAuth = new UsernamePasswordAuthenticationToken(
+                librarian, null, List.of(new SimpleGrantedAuthority("ROLE_LIBRARIAN")));
+    }
+
+    private Fine sampleUnpaidFine() {
+        return Fine.builder()
+                .id(1L)
+                .loanId(4L)
+                .patronId(5L)
+                .cardNumber("PDR-2026-0004")
+                .patronName("Reader 4")
+                .patronEmail("reader4@pandora.lib")
+                .bookTitle("Designing Data-Intensive Applications")
+                .copyBarcode("BC-0005")
+                .dueDate(LocalDate.now().minusDays(9))
+                .daysLate(9)
+                .dailyRate(5000L)
+                .amount(45_000L)
+                .status(FineStatus.UNPAID)
+                .build();
+    }
+
+    @Test
+    void payFineShouldUnlockCardAndNotifyWhenNoUnpaidFinesRemain() {
+        Fine fine = sampleUnpaidFine();
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+        when(paymentTransactionRepository.findByReferenceCode("CASH-REF-001")).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(10L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(0L);
+
+        PayFineResponse response = paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, "CASH-REF-001"), librarianAuth);
+
+        assertThat(response.fineStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(response.amountPaid()).isEqualTo(45_000L);
+        assertThat(response.cashierUsername()).isEqualTo("librarian");
+        assertThat(response.remainingUnpaidCount()).isZero();
+        assertThat(response.cardUnlocked()).isTrue();
+        assertThat(response.unlockNote()).isNull();
+        verify(integrationGateway).unlockCard("PDR-2026-0004");
+        verify(integrationGateway).sendNotificationBestEffort(any());
+    }
+
+    @Test
+    void payFineShouldNotUnlockCardWhenOtherUnpaidFinesRemain() {
+        Fine fine = sampleUnpaidFine();
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+        when(paymentTransactionRepository.findByReferenceCode(any())).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(11L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(1L);
+
+        PayFineResponse response = paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.VIETQR, null), librarianAuth);
+
+        assertThat(response.fineStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(response.remainingUnpaidCount()).isEqualTo(1L);
+        assertThat(response.cardUnlocked()).isFalse();
+        assertThat(response.unlockNote()).isEqualTo("REMAINING_UNPAID_FINES");
+        verify(integrationGateway, never()).unlockCard(any());
+    }
+
+    @Test
+    void payFineShouldKeepPaidStatusAndReturnCardExpiredNoteOn422() {
+        Fine fine = sampleUnpaidFine();
+        fine.setCardNumber("PDR-2026-0005");
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+        when(paymentTransactionRepository.findByReferenceCode(any())).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(12L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(0L);
+        doThrow(new CardExpiredException("Card expired")).when(integrationGateway).unlockCard("PDR-2026-0005");
+
+        PayFineResponse response = paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, null), librarianAuth);
+
+        assertThat(response.fineStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(response.cardUnlocked()).isFalse();
+        assertThat(response.unlockNote()).isEqualTo("CARD_EXPIRED");
+        verify(paymentTransactionRepository).save(any(PaymentTransaction.class));
+        verify(integrationGateway).sendNotificationBestEffort(any());
+    }
+
+    @Test
+    void payFineShouldKeepPaidStatusWhenIdentityServiceIsUnavailable() {
+        Fine fine = sampleUnpaidFine();
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+        when(paymentTransactionRepository.findByReferenceCode(any())).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(13L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(0L);
+        doThrow(new DownstreamServiceException("IDENTITY_SERVICE_UNAVAILABLE", "down"))
+                .when(integrationGateway).unlockCard("PDR-2026-0004");
+
+        PayFineResponse response = paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, null), librarianAuth);
+
+        assertThat(response.fineStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(response.cardUnlocked()).isFalse();
+        assertThat(response.unlockNote()).isEqualTo("IDENTITY_SERVICE_UNAVAILABLE");
+    }
+
+    @Test
+    void payFineShouldRejectAlreadyPaidFineWithConflict() {
+        Fine fine = sampleUnpaidFine();
+        fine.setStatus(FineStatus.PAID);
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+
+        assertThatThrownBy(() -> paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, null), librarianAuth))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getErrorCode()).isEqualTo("FINE_ALREADY_SETTLED");
+                });
+    }
+}
