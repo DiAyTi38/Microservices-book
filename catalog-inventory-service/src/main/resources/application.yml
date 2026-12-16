@@ -11,13 +11,25 @@ spring:
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2
+      connection-timeout: 5000
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Ho_Chi_Minh
+  jackson:
+    time-zone: Asia/Ho_Chi_Minh
   flyway:
     enabled: true
     baseline-on-migrate: false
+
+app:
+  security:
+    jwt-secret: ${JWT_SECRET:ChangeMe_JwtSecretKey_AtLeast_32_Characters_Long_2026!}
+    internal-api-secret: ${INTERNAL_API_SECRET:ChangeMe_InternalServiceSecret_2026!}
 
 springdoc:
   swagger-ui:

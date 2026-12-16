@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title th:text="${title}">Biên lai thanh toán phí phạt — Pandora Library</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
+    <tr>
+        <td align="center">
+            <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
+                <tr>
+                    <td style="background:#15803d;padding:24px 28px;color:#ffffff;">
+                        <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.9;">Pandora Smart Library</div>
+                        <h1 style="margin:6px 0 0;font-size:20px;font-weight:700;">Biên lai thanh toán phí phạt</h1>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="padding:28px;">
+                        <p style="margin:0 0 14px;font-size:15px;">Xin chào <strong th:text="${recipientName}">Bạn đọc</strong>,</p>
+                        <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#374151;">
+                            Thư viện Pandora xác nhận đã nhận thanh toán khoản phí phạt quá hạn của bạn. Dưới đây là biên lai giao dịch:
+                        </p>
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;font-size:14px;">
+                            <tr>
+                                <td style="padding:6px 0;color:#166534;width:42%;">Mã thẻ bạn đọc</td>
+                                <td style="padding:6px 0;font-family:monospace;color:#0f172a;" th:text="${cardNumber}">PDR-2026-0004</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:6px 0;color:#166534;">Tên sách</td>
+                                <td style="padding:6px 0;font-weight:600;color:#0f172a;" th:text="${bookTitle}">Designing Data-Intensive Applications</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:6px 0;color:#166534;">Số tiền đã thanh toán</td>
+                                <td style="padding:6px 0;font-weight:700;color:#15803d;" th:text="${amountPaidFormatted}">45,000 VND</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:6px 0;color:#166534;">Phương thức thanh toán</td>
+                                <td style="padding:6px 0;color:#0f172a;" th:text="${paymentMethod}">CASH</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:6px 0;color:#166534;">Mã tham chiếu</td>
+                                <td style="padding:6px 0;font-family:monospace;color:#0f172a;" th:text="${referenceCode}">N/A</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:6px 0;color:#166534;">Trạng thái thẻ</td>
+                                <td style="padding:6px 0;font-weight:600;color:#0f172a;" th:text="${cardStatusMessage}">Đã mở khóa (ACTIVE)</td>
+                            </tr>
+                        </table>
+                        <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#4b5563;">
+                            Cảm ơn bạn đã hoàn tất nghĩa vụ tại Thư viện Pandora. Chúc bạn có những trải nghiệm đọc sách tuyệt vời!
+                        </p>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="background:#f9fafb;padding:16px 28px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;text-align:center;">
+                        Email tự động từ Hệ thống Thư viện Thông minh Pandora Library. Vui lòng không trả lời email này.
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+</body>
+</html>
