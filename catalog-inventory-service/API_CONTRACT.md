@@ -44,7 +44,7 @@
 
 ## 3. Endpoints cho Giao diện Mobile (Ảnh 1) & Desktop Holdings (Ảnh 5)
 - `GET /api/books/search?keyword=&categoryId=&featured=&availableOnly=false&page=0&size=20&sortBy=id&sortDir=asc`
-- `GET /api/books/{id}` — Chi tiết đầu sách kèm `totalCopies`, `availableCopies`, `borrowedCopies`, `heldCopies`, `reservable`.
+- `GET /api/books/{id}` — Chi tiết đầu sách kèm `totalCopies`, `availableCopies`, `borrowedCopies`, `heldCopies`, `reservable`. *(Lưu ý Spec v1.1: `reservable = true` khi `availableCopies == 0` chỉ phục vụ hiển thị trạng thái hết bản sao sẵn sàng trên UI Ảnh 1; S3 không cung cấp API đặt giữ sách).*
 - `GET /api/books/{id}/copies` — Danh sách từng mã vạch bản sao của đầu sách (phục vụ popup `Copies` ở Ảnh 5).
 - `GET /api/books/stats` — Thống kê tồn kho tổng thể (`LIBRARIAN`/`ADMIN`).
 - `POST /api/books`, `PUT /api/books/{id}`, `DELETE /api/books/{id}` — Quản lý đầu sách (`LIBRARIAN`/`ADMIN`).

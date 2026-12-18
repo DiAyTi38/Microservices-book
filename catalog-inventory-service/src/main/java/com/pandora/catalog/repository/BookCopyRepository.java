@@ -18,6 +18,9 @@ public interface BookCopyRepository extends JpaRepository<BookCopy, Long> {
 
     boolean existsByBarcode(String barcode);
 
+    @Query(value = "SELECT nextval('book_copy_barcode_seq')", nativeQuery = true)
+    Long nextBarcodeSequenceValue();
+
     boolean existsByBookIdAndStatusIn(Long bookId, Collection<CopyStatus> statuses);
 
     @Query("""

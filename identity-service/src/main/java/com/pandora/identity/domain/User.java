@@ -1,5 +1,6 @@
 package com.pandora.identity.domain;
 
+import com.pandora.identity.config.TimeConfig;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -43,7 +44,7 @@ public class User {
     @PrePersist
     void onCreate() {
         if (createdAt == null) {
-            createdAt = OffsetDateTime.now();
+            createdAt = OffsetDateTime.now(TimeConfig.VN_ZONE);
         }
     }
 }

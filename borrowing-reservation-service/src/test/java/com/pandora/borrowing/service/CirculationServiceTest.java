@@ -263,7 +263,7 @@ class CirculationServiceTest {
     }
 
     @Test
-    void checkinFailsClosedWhenFineServiceUnavailableForOverdueBook() {
+    void checkinFailsClosedAndCompensatesCatalogWhenFineServiceUnavailableForOverdueBook() {
         Loan overdueLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6));
         when(loanRepository.findByCopyBarcodeAndStatus("BC-0005", LoanStatus.ACTIVE)).thenReturn(Optional.of(overdueLoan));
         when(fineClient.settleReturn(any())).thenThrow(
@@ -277,7 +277,24 @@ class CirculationServiceTest {
                     assertThat(be.getErrorCode()).isEqualTo("FINE_SERVICE_UNAVAILABLE");
                 });
 
-        verify(catalogClient, never()).updateCopyStatus(any(), any());
+        verify(catalogClient).updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("BORROWED", "AVAILABLE"));
+        verify(catalogClient).updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("AVAILABLE", "BORROWED"));
+        verify(loanRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void checkinDoesNotMutateFineServiceWhenCatalogUpdateFails() {
+        Loan overdueLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6));
+        when(loanRepository.findByCopyBarcodeAndStatus("BC-0005", LoanStatus.ACTIVE)).thenReturn(Optional.of(overdueLoan));
+        when(catalogClient.updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("BORROWED", "AVAILABLE")))
+                .thenThrow(new DownstreamServiceException("CatalogClient", 503, "DOWN", "Catalog unavailable"));
+
+        assertThatThrownBy(() -> circulationService.checkin(new CheckinRequest("BC-0005")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("CATALOG_SERVICE_UNAVAILABLE");
+
+        verify(fineClient, never()).settleReturn(any());
         verify(loanRepository, never()).saveAndFlush(any());
     }
 

@@ -1,5 +1,6 @@
 package com.pandora.identity.service;
 
+import com.pandora.identity.config.TimeConfig;
 import com.pandora.identity.domain.CardStatus;
 import com.pandora.identity.domain.MemberCard;
 import com.pandora.identity.domain.User;
@@ -13,16 +14,17 @@ import com.pandora.identity.exception.ResourceNotFoundException;
 import com.pandora.identity.repository.CardValidationProjection;
 import com.pandora.identity.repository.MemberCardRepository;
 import com.pandora.identity.repository.UserRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDate;
 
 @Service
-@RequiredArgsConstructor
 public class CardService {
 
     private static final int DEFAULT_VALIDITY_MONTHS = 12;
@@ -30,6 +32,20 @@ public class CardService {
 
     private final MemberCardRepository memberCardRepository;
     private final UserRepository userRepository;
+    private final Clock clock;
+
+    @Autowired
+    public CardService(MemberCardRepository memberCardRepository,
+                       UserRepository userRepository,
+                       Clock clock) {
+        this.memberCardRepository = memberCardRepository;
+        this.userRepository = userRepository;
+        this.clock = clock != null ? clock : Clock.system(TimeConfig.VN_ZONE);
+    }
+
+    public CardService(MemberCardRepository memberCardRepository, UserRepository userRepository) {
+        this(memberCardRepository, userRepository, Clock.system(TimeConfig.VN_ZONE));
+    }
 
     @Transactional
     public CardResponse issueCard(IssueCardRequest request) {
@@ -43,7 +59,7 @@ public class CardService {
         }
 
         int months = request.validityMonths() != null ? request.validityMonths() : DEFAULT_VALIDITY_MONTHS;
-        LocalDate issuedDate = LocalDate.now();
+        LocalDate issuedDate = today();
         LocalDate expiryDate = issuedDate.plusMonths(months);
 
         MemberCard card = MemberCard.builder()
@@ -54,8 +70,13 @@ public class CardService {
                 .expiryDate(expiryDate)
                 .build();
 
-        MemberCard saved = memberCardRepository.save(card);
-        return toCardResponse(saved, user);
+        try {
+            MemberCard saved = memberCardRepository.save(card);
+            return toCardResponse(saved, user);
+        } catch (DataIntegrityViolationException ex) {
+            throw new DuplicateResourceException("CARD_ALREADY_ISSUED",
+                    "Patron already has a member card");
+        }
     }
 
     /**
@@ -67,7 +88,8 @@ public class CardService {
                 .orElseThrow(() -> new ResourceNotFoundException("CARD_NOT_FOUND",
                         "Member card not found: " + cardNumber));
 
-        boolean expiredByDate = card.getExpiryDate().isBefore(LocalDate.now());
+        LocalDate currentDate = today();
+        boolean expiredByDate = card.getExpiryDate().isBefore(currentDate);
         CardStatus effectiveStatus = (card.getStatus() == CardStatus.ACTIVE && expiredByDate)
                 ? CardStatus.EXPIRED
                 : card.getStatus();
@@ -108,7 +130,7 @@ public class CardService {
             card.setStatus(CardStatus.LOCKED);
             card.setLockReason(reason);
         } else if (request.status() == CardStatus.ACTIVE) {
-            if (card.getExpiryDate().isBefore(LocalDate.now())) {
+            if (card.getExpiryDate().isBefore(today())) {
                 throw new CardOperationException(
                         HttpStatus.UNPROCESSABLE_ENTITY,
                         "CARD_EXPIRED_CANNOT_ACTIVATE",
@@ -124,6 +146,10 @@ public class CardService {
 
         MemberCard saved = memberCardRepository.save(card);
         return toCardResponse(saved, saved.getUser());
+    }
+
+    private LocalDate today() {
+        return LocalDate.now(clock != null ? clock : Clock.system(TimeConfig.VN_ZONE));
     }
 
     private String generateUniqueCardNumber(int year) {

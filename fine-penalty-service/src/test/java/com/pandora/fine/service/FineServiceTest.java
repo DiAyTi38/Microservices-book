@@ -2,6 +2,7 @@ package com.pandora.fine.service;
 
 import com.pandora.fine.config.FineProperties;
 import com.pandora.fine.dto.request.SettleReturnRequest;
+import com.pandora.fine.dto.request.WaiveFineRequest;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
 import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
@@ -179,5 +180,27 @@ class FineServiceTest {
                 .containsEntry(3L, 0L)
                 .containsEntry(4L, 0L)
                 .containsEntry(5L, 45_000L);
+    }
+
+    @Test
+    void waiveFineShouldRejectWhenBookHasNotBeenReturnedYet() {
+        Fine unreturnedFine = Fine.builder()
+                .id(1L).loanId(4L).patronId(5L).cardNumber("PDR-2026-0004")
+                .copyBarcode("BC-0005").returnedDate(null)
+                .daysLate(9).dailyRate(5000L).amount(45_000L).status(FineStatus.UNPAID)
+                .build();
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(unreturnedFine));
+
+        UserPrincipal librarian = new UserPrincipal(1L, "librarian", RoleName.LIBRARIAN, null);
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+                librarian, null, List.of(new SimpleGrantedAuthority("ROLE_LIBRARIAN")));
+
+        assertThatThrownBy(() -> fineService.waiveFine(1L, new WaiveFineRequest("Goodwill"), auth))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getErrorCode()).isEqualTo("LOAN_NOT_RETURNED");
+                });
     }
 }

@@ -163,6 +163,16 @@ class SecurityAndControllerWebMvcTest {
     }
 
     @Test
+    void forgedJwtClaimingInternalRoleReturns401InvalidJwt() throws Exception {
+        String forgedInternalJwt = buildJwt("attacker", 99L, "INTERNAL", null);
+
+        mockMvc.perform(get("/api/copies/BC-0009")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + forgedInternalJwt))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_JWT"));
+    }
+
+    @Test
     void validationErrorReturnsStructuredApiErrorResponse() throws Exception {
         String librarianJwt = buildJwt("librarian", 1L, "LIBRARIAN", null);
 

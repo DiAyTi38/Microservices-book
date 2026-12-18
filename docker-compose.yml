@@ -36,6 +36,24 @@ services:
       timeout: 5s
       retries: 5
 
+  pandora-mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: pandora-mailpit
+    restart: unless-stopped
+    ports:
+      - "${MAIL_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      MP_MAX_MESSAGES: 1000
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   pandora_pg_data:
     driver: local

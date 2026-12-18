@@ -46,6 +46,10 @@ public class JwtService {
             throw new JwtException("Unsupported role claim: " + roleClaim, ex);
         }
 
+        if (role == RoleName.INTERNAL) {
+            throw new JwtException("JWT token is not permitted to claim INTERNAL role");
+        }
+
         return new AuthenticatedPrincipal(
                 ((Number) userIdClaim).longValue(),
                 username,

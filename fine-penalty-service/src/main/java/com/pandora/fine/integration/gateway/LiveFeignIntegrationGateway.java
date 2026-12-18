@@ -5,6 +5,7 @@ import com.pandora.fine.dto.external.CardStatusUpdateRequest;
 import com.pandora.fine.dto.external.NotificationSendRequest;
 import com.pandora.fine.dto.external.OverdueLoanDto;
 import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.exception.CardNotFoundException;
 import com.pandora.fine.exception.DownstreamServiceException;
 import com.pandora.fine.integration.client.BorrowingServiceClient;
 import com.pandora.fine.integration.client.IdentityServiceClient;
@@ -45,7 +46,7 @@ public class LiveFeignIntegrationGateway implements FineIntegrationGateway {
     public CardResponse lockCardForOverdue(String cardNumber) {
         try {
             return identityServiceClient.updateCardStatus(cardNumber, CardStatusUpdateRequest.lockForOverdue());
-        } catch (CardExpiredException ex) {
+        } catch (CardExpiredException | CardNotFoundException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new DownstreamServiceException(
@@ -60,7 +61,7 @@ public class LiveFeignIntegrationGateway implements FineIntegrationGateway {
     public CardResponse unlockCard(String cardNumber) {
         try {
             return identityServiceClient.updateCardStatus(cardNumber, CardStatusUpdateRequest.activate());
-        } catch (CardExpiredException ex) {
+        } catch (CardExpiredException | CardNotFoundException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new DownstreamServiceException(

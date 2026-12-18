@@ -17,6 +17,7 @@ import com.pandora.fine.entity.Fine;
 import com.pandora.fine.enums.FineStatus;
 import com.pandora.fine.exception.ApiException;
 import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.exception.CardNotFoundException;
 import com.pandora.fine.integration.gateway.FineIntegrationGateway;
 import com.pandora.fine.repository.FineRepository;
 import com.pandora.fine.repository.JobExecutionLogRepository;
@@ -227,6 +228,11 @@ public class FineService {
                     "Fine " + fineId + " is already in status " + fine.getStatus());
         }
 
+        if (fine.getReturnedDate() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "LOAN_NOT_RETURNED",
+                    "Overdue book (" + fine.getCopyBarcode() + ") must be checked in before waiving fine " + fineId);
+        }
+
         fine.setStatus(FineStatus.WAIVED);
         Fine saved = fineRepository.save(fine);
         log.info("Fine {} waived by {} with reason: {}", fineId, extractActor(authentication), request.reason());
@@ -241,6 +247,9 @@ public class FineService {
                 cardUnlocked = true;
             } catch (CardExpiredException ex) {
                 unlockNote = "CARD_EXPIRED";
+            } catch (CardNotFoundException ex) {
+                log.warn("Fine {} waived but card {} was not found in S1", fineId, saved.getCardNumber());
+                unlockNote = "CARD_NOT_FOUND";
             } catch (Exception ex) {
                 log.warn("Fine {} waived but failed to unlock card {}: {}",
                         fineId, saved.getCardNumber(), ex.getMessage());

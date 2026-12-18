@@ -26,16 +26,15 @@ cp .env.example .env
 ```
 *(Chỉnh sửa mật khẩu trong `.env` nếu cần. Tuyệt đối **không** commit `.env` lên Git.)*
 
-### Bước 2: Khởi chạy PostgreSQL Docker (1 Container — 5 Logical DBs)
+### Bước 2: Khởi chạy PostgreSQL & Mailpit Docker
 ```bash
 docker compose up -d
-docker compose logs -f pandora-postgres
-```
-Kiểm tra trạng thái `healthy`:
-```bash
 docker compose ps
 ```
-> **Lưu ý:** Script `docker/init-dbs.sh` chỉ chạy lần đầu khi volume `pandora_pg_data` còn trống. Nếu cần reset trắng toàn bộ DB để chạy lại script init: `docker compose down -v && docker compose up -d`.
+- **PostgreSQL 16 (5 Logical DBs):** `localhost:5432`
+- **Mailpit SMTP & Web UI (Xem email thông báo/nhắc hạn/biên lai):** SMTP `localhost:1025` — Giao diện Web UI tại `http://localhost:8025`
+
+> **Lưu ý:** Script `docker/init-dbs.sh` chỉ chạy lần đầu khi volume `pandora_pg_data` còn trống. Trước buổi demo chính thức, nếu muốn làm mới toàn bộ dữ liệu mẫu chuẩn theo ngày hiện tại: `docker compose down -v && docker compose up -d`.
 
 ### Bước 3: Nạp biến môi trường và chạy Service của bạn
 Ví dụ chạy `identity-service` (Mac/Linux):
@@ -45,9 +44,20 @@ mvn -pl identity-service spring-boot:run
 ```
 Hoặc cấu hình EnvFile / Environment Variables trong IntelliJ IDEA Run Configuration từ file `.env`.
 
-### Bước 4: Kiểm tra Swagger UI
-Sau khi service chạy lên (từ Ngày 05), truy cập:
-- `http://localhost:8081/swagger-ui.html` (thay `8081` bằng port service của bạn).
+### Bước 4: Kiểm tra Swagger UI & Tài khoản Demo Đồng bộ Liên Service
+Sau khi các service chạy lên, truy cập Swagger UI tại `http://localhost:8081/swagger-ui.html` (thay `8081`..`8085` tương ứng từng service) và Mailpit UI tại `http://localhost:8025`.
+
+| User ID | Username | Mật khẩu | Vai trò | Mã thẻ | Trạng thái mẫu (Demo Seed) |
+| :-: | :--- | :--- | :---: | :--- | :--- |
+| `1` | `librarian` | `Librarian@2026` | `LIBRARIAN` | *(Không có)* | Thủ thư quầy lưu hành & thu ngân |
+| `2` | `reader1` | `Reader@2026` | `READER` | `PDR-2026-0001` | `ACTIVE` — Đang mượn `BC-0001` (còn 9 ngày) |
+| `3` | `reader2` | `Reader@2026` | `READER` | `PDR-2026-0002` | `ACTIVE` — Đang mượn `BC-0003` (còn 2 ngày — dùng test *Trigger Run Now* nhắc hạn) |
+| `4` | `reader3` | `Reader@2026` | `READER` | `PDR-2026-0003` | `ACTIVE` — Đang mượn `BC-0007` (trễ 2 ngày — trong thời gian ân hạn 3 ngày) |
+| `5` | `reader4` | `Reader@2026` | `READER` | `PDR-2026-0004` | `LOCKED` (`OVERDUE_FINE`) — Đang mượn `BC-0005` trễ 9 ngày, phạt `45,000 VND` |
+
+### Lưu ý Tích hợp Frontend & Luồng Nghiệp vụ Chuẩn (Spec v1.1)
+1. **Quy trình Trả sách quá hạn & Thu phạt (Ảnh 3 & Ảnh 4):** Sách quá hạn bắt buộc phải được **quét trả tại Quầy lưu hành (`POST /api/circulation/checkin`) trước** để chốt ngày trả thực tế (`returnedDate`) và số tiền phạt cuối cùng, sau đó mới thực hiện **Thu phạt / Miễn phạt (`POST /api/fines/{id}/pay` hoặc `/waive`)** để tự động mở khóa thẻ (nếu gọi thu phạt khi chưa trả sách, S4 trả về `409 LOAN_NOT_RETURNED`).
+2. **Phạm vi Tính năng Đặt trước (Reservation — Ảnh 1):** Theo đặc tả *Spec v1.1*, backend S3 không triển khai API hàng chờ đặt trước (`reservations`). Cờ `reservable` và các bản sao `HELD` của Book #10 ở S2 chỉ dùng để hiển thị trạng thái hết sách trên kệ cho giao diện danh mục; Frontend không gọi API đặt giữ sách sang S3.
 
 ## 4. Quy tắc Git & Code chung
 - Nhánh ổn định: `main` (không push trực tiếp).

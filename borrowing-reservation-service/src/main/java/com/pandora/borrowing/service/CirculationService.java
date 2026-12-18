@@ -137,6 +137,13 @@ public class CirculationService {
         } catch (DataIntegrityViolationException ex) {
             log.error("Integrity violation persisting loan for copy {}; rolling back copy status in S2", copyBarcode, ex);
             compensateCopyStatus(copyBarcode, BorrowingConstants.COPY_STATUS_BORROWED, BorrowingConstants.COPY_STATUS_AVAILABLE);
+            if (ex.getMessage() != null && ex.getMessage().contains("uq_loans_active_patron_book")) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "DUPLICATE_BOOK_LOAN",
+                        "Patron already has an active loan for book '" + copy.title() + "'"
+                );
+            }
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "COPY_ALREADY_BORROWED",
@@ -178,7 +185,14 @@ public class CirculationService {
         long daysLate = loanStateCalculator.calculateDaysLate(loan.getDueDate(), returnedDate);
         LoanEffectiveState stateBeforeReturn = loanStateCalculator.determineActiveState(daysLate);
 
-        // 1. Settle fine immediately in S4 if past 3-day grace period (daysLate >= 4)
+        // 1. Transition copy status BORROWED -> AVAILABLE in S2 first so S4 is never mutated if S2 fails
+        downstreamGateway.updateCopyStatus(
+                copyBarcode,
+                BorrowingConstants.COPY_STATUS_BORROWED,
+                BorrowingConstants.COPY_STATUS_AVAILABLE
+        );
+
+        // 2. Settle fine immediately in S4 if past 3-day grace period (daysLate >= 4); compensate S2 if S4 fails
         SettleReturnResponse fineSettlement = null;
         if (daysLate >= BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS) {
             SettleReturnRequest settleRequest = new SettleReturnRequest(
@@ -192,15 +206,15 @@ public class CirculationService {
                     loan.getDueDate(),
                     returnedDate
             );
-            fineSettlement = downstreamGateway.settleReturn(settleRequest);
+            try {
+                fineSettlement = downstreamGateway.settleReturn(settleRequest);
+            } catch (RuntimeException ex) {
+                log.error("Failed settling overdue return for loan {} in S4; rolling back copy {} to BORROWED in S2",
+                        loan.getId(), copyBarcode, ex);
+                compensateCopyStatus(copyBarcode, BorrowingConstants.COPY_STATUS_AVAILABLE, BorrowingConstants.COPY_STATUS_BORROWED);
+                throw ex;
+            }
         }
-
-        // 2. Transition copy status BORROWED -> AVAILABLE in S2
-        downstreamGateway.updateCopyStatus(
-                copyBarcode,
-                BorrowingConstants.COPY_STATUS_BORROWED,
-                BorrowingConstants.COPY_STATUS_AVAILABLE
-        );
 
         // 3. Close loan in DB; compensate S2 back to BORROWED if DB update fails
         loan.setStatus(LoanStatus.RETURNED);
