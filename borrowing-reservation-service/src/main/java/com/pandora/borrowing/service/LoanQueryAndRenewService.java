@@ -12,10 +12,12 @@ import com.pandora.borrowing.dto.response.PatronLoanSummaryResponse;
 import com.pandora.borrowing.exception.BusinessException;
 import com.pandora.borrowing.repository.LoanRepository;
 import com.pandora.borrowing.security.AuthenticatedPrincipal;
+import jakarta.persistence.OptimisticLockException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -97,7 +99,16 @@ public class LoanQueryAndRenewService {
 
         loan.setDueDate(loan.getDueDate().plusDays(BorrowingConstants.RENEW_EXTENSION_DAYS));
         loan.setRenewalCount(loan.getRenewalCount() + 1);
-        Loan saved = loanRepository.saveAndFlush(loan);
+        Loan saved;
+        try {
+            saved = loanRepository.saveAndFlush(loan);
+        } catch (ObjectOptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "CONCURRENT_LOAN_MODIFICATION",
+                    "Loan was modified concurrently; please refresh and retry"
+            );
+        }
 
         // Best-effort notification to S5
         downstreamGateway.sendRenewalNotificationBestEffort(saved);

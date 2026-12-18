@@ -44,6 +44,18 @@ public class GlobalExceptionHandler {
                 ));
     }
 
+    @ExceptionHandler(JobAlreadyRunningException.class)
+    public ResponseEntity<ApiErrorResponse> handleJobConflict(
+            JobAlreadyRunningException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiErrorResponse.of(
+                        HttpStatus.CONFLICT.value(),
+                        ex.getErrorCode(),
+                        ex.getMessage(),
+                        request.getRequestURI()
+                ));
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiErrorResponse> handleAccessDenied(
             AccessDeniedException ex, HttpServletRequest request) {

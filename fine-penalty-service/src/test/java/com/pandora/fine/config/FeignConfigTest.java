@@ -2,6 +2,7 @@ package com.pandora.fine.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.exception.CardNotFoundException;
 import com.pandora.fine.security.InternalApiKeyFilter;
 import feign.Request;
 import feign.RequestInterceptor;
@@ -61,5 +62,37 @@ class FeignConfigTest {
 
         assertThat(decoded).isInstanceOf(CardExpiredException.class);
         assertThat(((CardExpiredException) decoded).getErrorCode()).isEqualTo("CARD_EXPIRED_CANNOT_ACTIVATE");
+    }
+
+    @Test
+    void shouldDecode404CardNotFoundErrorIntoCardNotFoundException() {
+        ErrorDecoder decoder = feignConfig.feignErrorDecoder(new ObjectMapper());
+        String jsonBody = """
+                {
+                  "status": 404,
+                  "errorCode": "CARD_NOT_FOUND",
+                  "message": "Member card not found: PDR-2026-9999"
+                }
+                """;
+        Request request = Request.create(
+                Request.HttpMethod.PATCH,
+                "http://localhost:8081/api/cards/PDR-2026-9999/status",
+                Map.of(),
+                null,
+                StandardCharsets.UTF_8,
+                null
+        );
+        Response response = Response.builder()
+                .status(404)
+                .reason("Not Found")
+                .request(request)
+                .headers(Map.of())
+                .body(jsonBody, StandardCharsets.UTF_8)
+                .build();
+
+        Exception decoded = decoder.decode("IdentityServiceClient#updateCardStatus(String,CardStatusUpdateRequest)", response);
+
+        assertThat(decoded).isInstanceOf(CardNotFoundException.class);
+        assertThat(((CardNotFoundException) decoded).getErrorCode()).isEqualTo("CARD_NOT_FOUND");
     }
 }

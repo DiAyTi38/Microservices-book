@@ -2,6 +2,7 @@ package com.pandora.notification.service;
 
 import com.pandora.notification.client.BorrowingClient;
 import com.pandora.notification.client.dto.DueSoonLoanDto;
+import com.pandora.notification.common.exception.JobAlreadyRunningException;
 import com.pandora.notification.dto.DueReminderJobRunResponse;
 import com.pandora.notification.dto.NotificationResponse;
 import com.pandora.notification.dto.SendNotificationRequest;
@@ -23,9 +24,12 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,7 +49,7 @@ class DueReminderJobServiceTest {
     void setUp() {
         jobService = new DueReminderJobService(borrowingClient, notificationService, jobExecutionLogRepository);
         ReflectionTestUtils.setField(jobService, "dueReminderDays", 2);
-        when(jobExecutionLogRepository.save(any(JobExecutionLog.class))).thenAnswer(inv -> {
+        lenient().when(jobExecutionLogRepository.save(any(JobExecutionLog.class))).thenAnswer(inv -> {
             JobExecutionLog log = inv.getArgument(0);
             log.setId(100L);
             return log;
@@ -126,5 +130,17 @@ class DueReminderJobServiceTest {
         assertThat(result.scannedCount()).isEqualTo(2);
         assertThat(result.sentCount()).isEqualTo(1);
         assertThat(result.failedCount()).isEqualTo(1);
+    }
+
+    @Test
+    void manualTriggerThrows409ConflictWhenJobIsAlreadyRunning() {
+        AtomicBoolean runningFlag = (AtomicBoolean) ReflectionTestUtils.getField(jobService, "running");
+        assertThat(runningFlag).isNotNull();
+        runningFlag.set(true);
+
+        assertThatThrownBy(() -> jobService.runDueDateReminders(JobTriggerType.MANUAL))
+                .isInstanceOf(JobAlreadyRunningException.class)
+                .extracting("errorCode")
+                .isEqualTo("JOB_ALREADY_RUNNING");
     }
 }

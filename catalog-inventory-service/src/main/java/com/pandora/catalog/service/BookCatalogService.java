@@ -176,10 +176,8 @@ public class BookCatalogService {
         int initialCopies = request.initialCopies() != null ? request.initialCopies() : 0;
         if (initialCopies > 0) {
             LocalDate today = LocalDate.now(clock);
-            long sequence = bookCopyRepository.count() + 1;
             for (int i = 0; i < initialCopies; i++) {
-                String barcode = nextAvailableBarcode(sequence);
-                sequence++;
+                String barcode = allocateNextBarcode();
                 BookCopy copy = BookCopy.builder()
                         .book(savedBook)
                         .barcode(barcode)
@@ -282,11 +280,13 @@ public class BookCatalogService {
         bookRepository.delete(book);
     }
 
-    private String nextAvailableBarcode(long startSequence) {
-        long candidate = Math.max(startSequence, 1L);
+    private String allocateNextBarcode() {
+        Long seq = bookCopyRepository.nextBarcodeSequenceValue();
+        long candidate = (seq != null && seq > 0L) ? seq : Math.max(bookCopyRepository.count() + 1L, 1L);
         String barcode = formatBarcode(candidate);
         while (bookCopyRepository.existsByBarcode(barcode)) {
-            candidate++;
+            Long nextSeq = bookCopyRepository.nextBarcodeSequenceValue();
+            candidate = (nextSeq != null && nextSeq > candidate) ? nextSeq : (candidate + 1L);
             barcode = formatBarcode(candidate);
         }
         return barcode;

@@ -1,6 +1,7 @@
 package com.pandora.identity.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pandora.identity.config.TimeConfig;
 import com.pandora.identity.dto.ApiErrorResponse;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -98,7 +99,7 @@ public class SecurityConfig {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         ApiErrorResponse body = new ApiErrorResponse(
-                OffsetDateTime.now(),
+                OffsetDateTime.now(TimeConfig.VN_ZONE),
                 status.value(),
                 errorCode,
                 message,

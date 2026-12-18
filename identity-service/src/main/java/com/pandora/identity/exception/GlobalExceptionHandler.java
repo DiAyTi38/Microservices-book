@@ -1,5 +1,6 @@
 package com.pandora.identity.exception;
 
+import com.pandora.identity.config.TimeConfig;
 import com.pandora.identity.dto.ApiErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -97,7 +98,7 @@ public class GlobalExceptionHandler {
                                                            String path,
                                                            Map<String, String> validationErrors) {
         ApiErrorResponse body = new ApiErrorResponse(
-                OffsetDateTime.now(),
+                OffsetDateTime.now(TimeConfig.VN_ZONE),
                 status.value(),
                 errorCode,
                 message,

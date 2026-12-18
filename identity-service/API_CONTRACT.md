@@ -66,11 +66,13 @@
 ---
 
 ## 3. Endpoints cho Auth & Quản lý Bạn đọc (Frontend / Mobile)
-- `POST /api/auth/login` — Đăng nhập (trả JWT + `role` + `cardNumber`). Tài khoản Librarian mặc định khi khởi động: `librarian` / `Librarian@2026`.
-- `POST /api/auth/register` — Đăng ký tài khoản độc giả (`READER`).
-- `POST /api/cards/issue` — Cấp thẻ mượn cho `userId` (`LIBRARIAN`).
-- `GET /api/patrons?status=ACTIVE|LOCKED|EXPIRED&keyword=&page=0&size=20` — Danh sách bạn đọc (Ảnh 4).
-- `GET /api/patrons/stats` — Thống kê số thẻ theo trạng thái (Ảnh 4).
+- `POST /api/auth/login` — Đăng nhập (trả JWT + `role` + `cardNumber`).
+  - Tài khoản Thủ thư mặc định: `librarian` / `Librarian@2026` (`userId = 1`).
+  - Tài khoản Độc giả mẫu (`V2__seed_demo_data.sql`): `reader1`..`reader4` / `Reader@2026` (`userId = 2..5`, thẻ `PDR-2026-0001`..`PDR-2026-0004`).
+- `POST /api/auth/register` — Đăng ký tài khoản độc giả mới (`READER`, bắt đầu từ `userId >= 6`).
+- `POST /api/cards/issue` — Cấp thẻ mượn cho `userId` (`LIBRARIAN`, mỗi user tối đa 1 thẻ).
+- `GET /api/patrons?status=ACTIVE|LOCKED|EXPIRED&keyword=&page=0&size=20` — Danh sách toàn bộ bạn đọc `READER` (bao gồm cả tài khoản mới đăng ký chưa có thẻ khi không lọc `status`, tự động suy diễn `EXPIRED` theo `expiryDate`).
+- `GET /api/patrons/stats` — Thống kê tổng bạn đọc và số thẻ hiệu lực theo trạng thái (Ảnh 4).
 - `GET /api/patrons/me` — Hồ sơ & thẻ điện tử của bạn đọc đang đăng nhập (Ảnh 2).
 - `GET /api/patrons/{id}` — Chi tiết bạn đọc theo `userId` (`LIBRARIAN`).
 

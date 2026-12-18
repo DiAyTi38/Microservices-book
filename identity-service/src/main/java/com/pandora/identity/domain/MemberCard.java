@@ -1,5 +1,6 @@
 package com.pandora.identity.domain;
 
+import com.pandora.identity.config.TimeConfig;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -22,8 +23,8 @@ public class MemberCard {
     @Column(name = "card_number", nullable = false, unique = true, length = 30)
     private String cardNumber;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "user_id", nullable = false)
+    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "user_id", nullable = false, unique = true)
     private User user;
 
     @Enumerated(EnumType.STRING)
@@ -45,6 +46,6 @@ public class MemberCard {
     @PrePersist
     @PreUpdate
     void touchUpdatedAt() {
-        updatedAt = OffsetDateTime.now();
+        updatedAt = OffsetDateTime.now(TimeConfig.VN_ZONE);
     }
 }

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.util.Optional;
 
 public interface MemberCardRepository extends JpaRepository<MemberCard, Long> {
@@ -21,6 +22,20 @@ public interface MemberCardRepository extends JpaRepository<MemberCard, Long> {
     boolean existsByCardNumber(String cardNumber);
 
     long countByStatus(CardStatus status);
+
+    @Query("""
+            SELECT COUNT(mc) FROM MemberCard mc
+            WHERE mc.status = com.pandora.identity.domain.CardStatus.ACTIVE
+              AND mc.expiryDate >= :today
+            """)
+    long countEffectiveActiveCards(@Param("today") LocalDate today);
+
+    @Query("""
+            SELECT COUNT(mc) FROM MemberCard mc
+            WHERE mc.status = com.pandora.identity.domain.CardStatus.EXPIRED
+               OR (mc.status = com.pandora.identity.domain.CardStatus.ACTIVE AND mc.expiryDate < :today)
+            """)
+    long countEffectiveExpiredCards(@Param("today") LocalDate today);
 
     @Query("""
             SELECT mc.cardNumber AS cardNumber,

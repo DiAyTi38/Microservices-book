@@ -1,6 +1,7 @@
 package com.pandora.identity.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pandora.identity.config.TimeConfig;
 import com.pandora.identity.dto.ApiErrorResponse;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -49,7 +50,7 @@ public class InternalApiKeyFilter extends OncePerRequestFilter {
             response.setStatus(HttpStatus.UNAUTHORIZED.value());
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             ApiErrorResponse error = new ApiErrorResponse(
-                    OffsetDateTime.now(),
+                    OffsetDateTime.now(TimeConfig.VN_ZONE),
                     HttpStatus.UNAUTHORIZED.value(),
                     "INVALID_INTERNAL_SECRET",
                     "Invalid internal service credential",

@@ -10,6 +10,7 @@ import com.pandora.fine.enums.FineStatus;
 import com.pandora.fine.enums.PaymentMethod;
 import com.pandora.fine.exception.ApiException;
 import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.exception.CardNotFoundException;
 import com.pandora.fine.integration.gateway.FineIntegrationGateway;
 import com.pandora.fine.repository.FineRepository;
 import com.pandora.fine.repository.PaymentTransactionRepository;
@@ -55,6 +56,11 @@ public class PaymentService {
                     "Fine " + fineId + " has already been settled (status=" + fine.getStatus() + ")");
         }
 
+        if (fine.getReturnedDate() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "LOAN_NOT_RETURNED",
+                    "Overdue book (" + fine.getCopyBarcode() + ") must be checked in before paying fine " + fineId);
+        }
+
         String referenceCode = resolveReferenceCode(request.paymentMethod(), request.referenceCode());
         if (paymentTransactionRepository.findByReferenceCode(referenceCode).isPresent()) {
             throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_PAYMENT_REFERENCE",
@@ -91,6 +97,10 @@ public class PaymentService {
                 log.warn("Payment tx={} succeeded for fine={}, but card {} is EXPIRED and cannot be activated",
                         savedTx.getId(), fine.getId(), fine.getCardNumber());
                 unlockNote = "CARD_EXPIRED";
+            } catch (CardNotFoundException ex) {
+                log.warn("Payment tx={} succeeded for fine={}, but card {} was not found in S1",
+                        savedTx.getId(), fine.getId(), fine.getCardNumber());
+                unlockNote = "CARD_NOT_FOUND";
             } catch (Exception ex) {
                 log.warn("Payment tx={} succeeded for fine={}, but failed to activate card {} via S1: {}",
                         savedTx.getId(), fine.getId(), fine.getCardNumber(), ex.getMessage());

@@ -8,6 +8,7 @@ import com.pandora.fine.enums.FineStatus;
 import com.pandora.fine.enums.PaymentMethod;
 import com.pandora.fine.exception.ApiException;
 import com.pandora.fine.exception.CardExpiredException;
+import com.pandora.fine.exception.CardNotFoundException;
 import com.pandora.fine.exception.DownstreamServiceException;
 import com.pandora.fine.integration.gateway.FineIntegrationGateway;
 import com.pandora.fine.repository.FineRepository;
@@ -63,11 +64,12 @@ class PaymentServiceTest {
                 .loanId(4L)
                 .patronId(5L)
                 .cardNumber("PDR-2026-0004")
-                .patronName("Reader 4")
-                .patronEmail("reader4@pandora.lib")
+                .patronName("Pham Duc Huy")
+                .patronEmail("reader4@pandora.local")
                 .bookTitle("Designing Data-Intensive Applications")
                 .copyBarcode("BC-0005")
                 .dueDate(LocalDate.now().minusDays(9))
+                .returnedDate(LocalDate.now())
                 .daysLate(9)
                 .dailyRate(5000L)
                 .amount(45_000L)
@@ -186,5 +188,46 @@ class PaymentServiceTest {
                     assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(apiEx.getErrorCode()).isEqualTo("FINE_ALREADY_SETTLED");
                 });
+    }
+
+    @Test
+    void payFineShouldRejectWhenBookHasNotBeenReturnedYet() {
+        Fine unreturnedFine = sampleUnpaidFine();
+        unreturnedFine.setReturnedDate(null);
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(unreturnedFine));
+
+        assertThatThrownBy(() -> paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, null), librarianAuth))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getErrorCode()).isEqualTo("LOAN_NOT_RETURNED");
+                });
+
+        verify(paymentTransactionRepository, never()).save(any());
+        verify(integrationGateway, never()).unlockCard(any());
+    }
+
+    @Test
+    void payFineShouldRecordCardNotFoundNoteWhenCardMissingInS1() {
+        Fine fine = sampleUnpaidFine();
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+        when(paymentTransactionRepository.findByReferenceCode(any())).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(14L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(0L);
+        doThrow(new CardNotFoundException("Missing card")).when(integrationGateway).unlockCard("PDR-2026-0004");
+
+        PayFineResponse response = paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, null), librarianAuth);
+
+        assertThat(response.fineStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(response.cardUnlocked()).isFalse();
+        assertThat(response.unlockNote()).isEqualTo("CARD_NOT_FOUND");
     }
 }

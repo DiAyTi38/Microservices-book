@@ -3,6 +3,7 @@ package com.pandora.notification.service;
 import com.pandora.notification.client.BorrowingClient;
 import com.pandora.notification.client.dto.DueSoonLoanDto;
 import com.pandora.notification.common.TimeConstants;
+import com.pandora.notification.common.exception.JobAlreadyRunningException;
 import com.pandora.notification.dto.DueReminderJobRunResponse;
 import com.pandora.notification.dto.NotificationResponse;
 import com.pandora.notification.dto.SendNotificationRequest;
@@ -23,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Service
@@ -35,10 +37,44 @@ public class DueReminderJobService {
     private final NotificationService notificationService;
     private final JobExecutionLogRepository jobExecutionLogRepository;
 
+    private final AtomicBoolean running = new AtomicBoolean(false);
+
     @Value("${app.scheduler.due-reminder-days:2}")
     private int dueReminderDays;
 
+    public boolean isRunning() {
+        return running.get();
+    }
+
     public DueReminderJobRunResponse runDueDateReminders(JobTriggerType triggerType) {
+        if (!running.compareAndSet(false, true)) {
+            if (triggerType == JobTriggerType.MANUAL) {
+                throw new JobAlreadyRunningException(
+                        "JOB_ALREADY_RUNNING",
+                        "Due-date reminder dispatcher job is currently running"
+                );
+            }
+            log.warn("[{}] Skipping scheduled run because an execution is already in progress", JOB_NAME);
+            return new DueReminderJobRunResponse(
+                    null,
+                    JOB_NAME,
+                    triggerType,
+                    0, 0, 0, 0,
+                    0L,
+                    JobExecutionStatus.SUCCESS,
+                    "Skipped overlapping scheduled execution",
+                    OffsetDateTime.now(TimeConstants.VN_ZONE)
+            );
+        }
+
+        try {
+            return executeReminderRun(triggerType);
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private DueReminderJobRunResponse executeReminderRun(JobTriggerType triggerType) {
         long startNanos = System.nanoTime();
         LocalDate todayVn = LocalDate.now(TimeConstants.VN_ZONE);
 

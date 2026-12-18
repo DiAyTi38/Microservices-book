@@ -113,7 +113,7 @@ class BookCatalogServiceTest {
             b.setId(5L);
             return b;
         });
-        when(bookCopyRepository.count()).thenReturn(30L);
+        when(bookCopyRepository.nextBarcodeSequenceValue()).thenReturn(31L, 32L);
         when(bookCopyRepository.existsByBarcode(anyString())).thenReturn(false);
         when(bookCopyRepository.countCopiesByBookIds(List.of(5L))).thenReturn(List.of());
 
