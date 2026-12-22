@@ -52,8 +52,17 @@ docker compose ps
 
 > **Lưu ý:** Script `docker/init-dbs.sh` chỉ chạy lần đầu khi volume `pandora_pg_data` còn trống. Trước buổi demo chính thức, nếu muốn làm mới toàn bộ dữ liệu mẫu chuẩn theo ngày hiện tại: `docker compose down -v && docker compose up -d`.
 
-### Bước 3: Nạp biến môi trường và chạy Service Backend (`backend/`)
-Ví dụ chạy `identity-service` từ thư mục gốc repo (Mac/Linux):
+### Bước 3: Khởi chạy toàn bộ 5 Service Backend (`backend/`)
+Cách nhanh nhất (tự bật Docker Postgres + Mailpit, nạp `.env`, build 1 lần và chạy cả 5 cổng `8081`–`8085`, nhấn `Ctrl+C` để dừng sạch):
+```bash
+./start-backend.sh                 # Build & chạy cả 5 service
+./start-backend.sh --no-build      # Chạy nhanh khi không sửa code Java (~5s)
+./start-backend.sh --with-frontend # Chạy cùng lúc cả 5 backend + frontend (5173)
+./start-backend.sh status          # Kiểm tra trạng thái các cổng
+./start-backend.sh stop            # Dừng toàn bộ service
+```
+
+Hoặc chạy lẻ từng service (Mac/Linux):
 ```bash
 set -a && source .env && set +a
 mvn -f backend/pom.xml -pl identity-service spring-boot:run
