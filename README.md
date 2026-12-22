@@ -1,6 +1,22 @@
 # Pandora Library — Smart Library Management System
 
-Hệ thống Quản lý Thư viện Thông minh theo kiến trúc **5 Microservices (Spring Boot 3.5.6, Java 21, PostgreSQL 16)**.
+Hệ thống Quản lý Thư viện Thông minh theo kiến trúc **5 Microservices (Spring Boot 3.5.6, Java 21, PostgreSQL 16)** kết hợp **Frontend ReactJS (Vite + TypeScript + Tailwind CSS)**.
+
+## 0. Cấu trúc Thư mục Monorepo
+```text
+PandoraLibrary/
+├── backend/                      # Parent pom.xml + 5 Spring Boot Microservices
+│   ├── pom.xml
+│   ├── identity-service/         # Port 8081
+│   ├── catalog-inventory-service/# Port 8082
+│   ├── borrowing-reservation-service/ # Port 8083
+│   ├── fine-penalty-service/     # Port 8084
+│   └── notification-service/     # Port 8085
+├── frontend/                     # Ứng dụng ReactJS SPA (Cổng Bạn Đọc & Quầy Thủ Thư)
+├── docker/                       # Script khởi tạo 5 logical DBs
+├── docker-compose.yml            # PostgreSQL 16 + Mailpit
+└── .env.example                  # Biến môi trường dùng chung
+```
 
 ## 1. Phân bổ 5 Microservices
 
@@ -36,13 +52,22 @@ docker compose ps
 
 > **Lưu ý:** Script `docker/init-dbs.sh` chỉ chạy lần đầu khi volume `pandora_pg_data` còn trống. Trước buổi demo chính thức, nếu muốn làm mới toàn bộ dữ liệu mẫu chuẩn theo ngày hiện tại: `docker compose down -v && docker compose up -d`.
 
-### Bước 3: Nạp biến môi trường và chạy Service của bạn
-Ví dụ chạy `identity-service` (Mac/Linux):
+### Bước 3: Nạp biến môi trường và chạy Service Backend (`backend/`)
+Ví dụ chạy `identity-service` từ thư mục gốc repo (Mac/Linux):
 ```bash
 set -a && source .env && set +a
-mvn -pl identity-service spring-boot:run
+mvn -f backend/pom.xml -pl identity-service spring-boot:run
 ```
-Hoặc cấu hình EnvFile / Environment Variables trong IntelliJ IDEA Run Configuration từ file `.env`.
+Hoặc cấu hình EnvFile / Environment Variables trong IntelliJ IDEA Run Configuration từ file `.env` ở thư mục gốc (chọn project Maven tại `backend/pom.xml`).
+
+### Bước 3b: Khởi chạy Frontend ReactJS (`frontend/`)
+```bash
+cd frontend
+cp .env.example .env
+npm install
+npm run dev
+```
+Truy cập ứng dụng tại `http://localhost:5173` (Vite tự động proxy API sang 5 port `8081`–`8085`). Xem thêm tại `frontend/README.md`.
 
 ### Bước 4: Kiểm tra Swagger UI & Tài khoản Demo Đồng bộ Liên Service
 Sau khi các service chạy lên, truy cập Swagger UI tại `http://localhost:8081/swagger-ui.html` (thay `8081`..`8085` tương ứng từng service) và Mailpit UI tại `http://localhost:8025`.
