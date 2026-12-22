@@ -33,12 +33,12 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/api/auth': { target: identityTarget, changeOrigin: true },
+        '/api/authors': { target: catalogTarget, changeOrigin: true },
+        '/api/auth/': { target: identityTarget, changeOrigin: true },
         '/api/patrons': { target: identityTarget, changeOrigin: true },
         '/api/cards': { target: identityTarget, changeOrigin: true },
         '/api/books': { target: catalogTarget, changeOrigin: true },
         '/api/copies': { target: catalogTarget, changeOrigin: true },
-        '/api/authors': { target: catalogTarget, changeOrigin: true },
         '/api/categories': { target: catalogTarget, changeOrigin: true },
         '/api/circulation': { target: borrowingTarget, changeOrigin: true },
         '/api/loans': { target: borrowingTarget, changeOrigin: true },
