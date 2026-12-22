@@ -19,9 +19,6 @@ function resolveBaseUrl(url?: string): string {
   if (API_MODE !== 'direct' || !url) {
     return '';
   }
-  if (url.startsWith('/api/auth') || url.startsWith('/api/patrons') || url.startsWith('/api/cards')) {
-    return SERVICE_BASE_URLS.identity;
-  }
   if (
     url.startsWith('/api/books') ||
     url.startsWith('/api/copies') ||
@@ -29,6 +26,9 @@ function resolveBaseUrl(url?: string): string {
     url.startsWith('/api/categories')
   ) {
     return SERVICE_BASE_URLS.catalog;
+  }
+  if (url.startsWith('/api/auth/') || url.startsWith('/api/patrons') || url.startsWith('/api/cards')) {
+    return SERVICE_BASE_URLS.identity;
   }
   if (url.startsWith('/api/circulation') || url.startsWith('/api/loans')) {
     return SERVICE_BASE_URLS.borrowing;
