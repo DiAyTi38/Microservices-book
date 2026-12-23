@@ -13,8 +13,11 @@ PandoraLibrary/
 │   ├── fine-penalty-service/     # Port 8084
 │   └── notification-service/     # Port 8085
 ├── frontend/                     # Ứng dụng ReactJS SPA (Cổng Bạn Đọc & Quầy Thủ Thư)
+├── tests/
+│   └── MANUAL_BUSINESS_TEST_CASES.md # Bộ 29 test case kiểm thử tay nghiệp vụ (Spec v1.1)
 ├── docker/                       # Script khởi tạo 5 logical DBs
 ├── docker-compose.yml            # PostgreSQL 16 + Mailpit
+├── start-backend.sh              # Script khởi chạy nhanh 5 microservices (+ tùy chọn frontend)
 └── .env.example                  # Biến môi trường dùng chung
 ```
 
@@ -31,10 +34,11 @@ PandoraLibrary/
 ## 2. Yêu cầu cài đặt
 - **JDK:** 21 LTS (hoặc cao hơn; dự án khóa target compile ở Java 21)
 - **Maven:** 3.9+
-- **Docker Desktop** (để chạy PostgreSQL local bằng `docker-compose.yml`)
+- **Node.js:** 20 LTS trở lên & **npm** 10+ (để cài đặt và chạy `frontend/`)
+- **Docker Desktop** (để chạy PostgreSQL 16 & Mailpit bằng `docker-compose.yml`)
 - **DB Client (tùy chọn):** DBeaver / DataGrip để xem dữ liệu bảng
 
-## 3. Hướng dẫn khởi chạy nhanh (Ngày 01 - Ngày 02)
+## 3. Hướng dẫn khởi chạy phần mềm (Full-stack)
 
 ### Bước 1: Tạo file `.env`
 ```bash
@@ -88,6 +92,21 @@ Sau khi các service chạy lên, truy cập Swagger UI tại `http://localhost:
 | `3` | `reader2` | `Reader@2026` | `READER` | `PDR-2026-0002` | `ACTIVE` — Đang mượn `BC-0003` (còn 2 ngày — dùng test *Trigger Run Now* nhắc hạn) |
 | `4` | `reader3` | `Reader@2026` | `READER` | `PDR-2026-0003` | `ACTIVE` — Đang mượn `BC-0007` (trễ 2 ngày — trong thời gian ân hạn 3 ngày) |
 | `5` | `reader4` | `Reader@2026` | `READER` | `PDR-2026-0004` | `LOCKED` (`OVERDUE_FINE`) — Đang mượn `BC-0005` trễ 9 ngày, phạt `45,000 VND` |
+
+### Bước 5: Kiểm thử phần mềm
+- **Chạy toàn bộ Unit/WebMvc Test của 5 Backend Microservices (JUnit 5):**
+  ```bash
+  mvn -f backend/pom.xml test
+  ```
+- **Kiểm tra biên dịch Frontend (TypeScript + Vite build):**
+  ```bash
+  npm --prefix frontend run typecheck && npm --prefix frontend run build
+  ```
+- **Kiểm thử tay nghiệp vụ End-to-End (29 Test Cases theo Spec v1.1):** Thực hiện theo hướng dẫn tại [tests/MANUAL_BUSINESS_TEST_CASES.md](./tests/MANUAL_BUSINESS_TEST_CASES.md).
+
+### Xử lý nhanh lỗi thường gặp
+- **`[vite] http proxy error ... ECONNREFUSED`:** Một hoặc nhiều service backend (`8081`–`8085`) chưa chạy. Chạy `./start-backend.sh status` để kiểm tra cổng nào đang `[DOWN]`, sau đó chạy `./start-backend.sh`.
+- **Lỗi gửi email trên `notification-service`:** Kiểm tra container `pandora-mailpit` đã chạy chưa (`docker compose up -d`), truy cập `http://localhost:8025`.
 
 ### Lưu ý Tích hợp Frontend & Luồng Nghiệp vụ Chuẩn (Spec v1.1)
 1. **Quy trình Trả sách quá hạn & Thu phạt (Ảnh 3 & Ảnh 4):** Sách quá hạn bắt buộc phải được **quét trả tại Quầy lưu hành (`POST /api/circulation/checkin`) trước** để chốt ngày trả thực tế (`returnedDate`) và số tiền phạt cuối cùng, sau đó mới thực hiện **Thu phạt / Miễn phạt (`POST /api/fines/{id}/pay` hoặc `/waive`)** để tự động mở khóa thẻ (nếu gọi thu phạt khi chưa trả sách, S4 trả về `409 LOAN_NOT_RETURNED`).

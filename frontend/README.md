@@ -13,7 +13,7 @@ npm run dev
 
 Mở trình duyệt tại `http://localhost:5173`.
 Mặc định `vite.config.ts` tự proxy 5 microservices:
-- `/api/auth`, `/api/patrons`, `/api/cards` → `http://localhost:8081` (`identity-service`)
+- `/api/auth/`, `/api/patrons`, `/api/cards` → `http://localhost:8081` (`identity-service`)
 - `/api/books`, `/api/copies`, `/api/authors`, `/api/categories` → `http://localhost:8082` (`catalog-inventory-service`)
 - `/api/circulation`, `/api/loans` → `http://localhost:8083` (`borrowing-reservation-service`)
 - `/api/fines` → `http://localhost:8084` (`fine-penalty-service`)
