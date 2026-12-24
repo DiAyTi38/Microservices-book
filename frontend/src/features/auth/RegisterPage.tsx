@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BookOpen, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,8 +17,18 @@ export function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const { loginSuccess } = useAuth();
+  const { session, loginSuccess, logout } = useAuth();
   const navigate = useNavigate();
+  const justRegisteredRef = useRef(false);
+
+  // Tự động đăng xuất phiên cũ nếu mở trang đăng ký tài khoản mới khi đang đăng nhập
+  useEffect(() => {
+    if (!justRegisteredRef.current && session) {
+      logout({
+        reason: `Đã tự động đăng xuất tài khoản ${session.username} để đăng ký tài khoản mới.`,
+      });
+    }
+  }, [session, logout]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -37,10 +47,12 @@ export function RegisterPage() {
         email: form.email.trim(),
         phone: form.phone.trim() || undefined,
       });
+      justRegisteredRef.current = true;
       loginSuccess(auth);
       toast.success('Đăng ký thành công! Vui lòng liên hệ thủ thư để được cấp thẻ mượn sách.');
       navigate('/reader/account', { replace: true });
     } catch (err) {
+      justRegisteredRef.current = false;
       const parsed = extractApiError(err);
       setErrorMsg(parsed.message);
       toast.error(parsed.message);

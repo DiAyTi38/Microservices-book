@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  ArrowLeftRight,
   Bell,
   BookOpen,
   CreditCard,
@@ -20,9 +21,27 @@ import { cn } from '@/lib/formatters';
 import { queryKeys } from '@/lib/query-keys';
 
 export function ReaderShell() {
-  const { session, isAuthenticated, isStaff, logout } = useAuth();
+  const { session, isAuthenticated, logout } = useAuth();
   const [notifOpen, setNotifOpen] = useState(false);
   const navigate = useNavigate();
+
+  function handleSwitchToLibrarian() {
+    if (isAuthenticated && session) {
+      logout({
+        reason: `Đã tự động đăng xuất tài khoản ${session.username} để chuyển sang Quầy Thủ Thư.`,
+      });
+    }
+    navigate('/login', { state: { from: '/admin/circulation', portal: 'admin' } });
+  }
+
+  function handleSwitchAccount() {
+    if (session) {
+      logout({
+        reason: `Đã đăng xuất tài khoản ${session.username}. Chọn tài khoản khác để đăng nhập.`,
+      });
+    }
+    navigate('/login');
+  }
 
   const patronId = session?.userId ?? 0;
 
@@ -114,15 +133,15 @@ export function ReaderShell() {
 
           {/* Góc phải */}
           <div className="flex items-center gap-2">
-            {isStaff && (
-              <Link
-                to="/admin/circulation"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-900 px-3 py-2 text-xs font-bold text-white transition hover:bg-blue-950"
-              >
-                <LayoutDashboard className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Quầy Thủ Thư</span>
-              </Link>
-            )}
+            <button
+              type="button"
+              onClick={handleSwitchToLibrarian}
+              title="Chuyển sang Quầy Thủ Thư (tự động đăng xuất tài khoản hiện tại nếu đang đăng nhập)"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-900 px-3 py-2 text-xs font-bold text-white transition hover:bg-blue-950"
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Quầy Thủ Thư</span>
+            </button>
 
             {isAuthenticated ? (
               <>
@@ -138,6 +157,15 @@ export function ReaderShell() {
                       {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSwitchAccount}
+                  title="Đăng xuất và chuyển sang tài khoản khác"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Đổi tài khoản</span>
                 </button>
                 <button
                   type="button"

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { BookOpen, Eye, EyeOff, KeyRound, LogIn, ShieldCheck, User } from 'lucide-react';
 import { toast } from 'sonner';
@@ -51,26 +51,43 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const { loginSuccess } = useAuth();
+  const { session, loginSuccess, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const fromPath = (location.state as { from?: string } | null)?.from;
+  const navState = location.state as { from?: string; portal?: 'admin' | 'reader' } | null;
+  const fromPath = navState?.from;
+  const targetPortal = navState?.portal;
+  const justAuthenticatedRef = useRef(false);
+
+  // Tự động đăng xuất phiên cũ nếu người dùng mở trang /login để chuyển đổi tài khoản
+  useEffect(() => {
+    if (!justAuthenticatedRef.current && session) {
+      logout({
+        reason: `Đã tự động đăng xuất tài khoản ${session.username} để chuyển đổi tài khoản.`,
+      });
+    }
+  }, [session, logout]);
 
   async function submitCredentials(u: string, p: string) {
     setErrorMsg(null);
     setSubmitting(true);
     try {
       const auth = await identityApi.login({ username: u.trim(), password: p });
+      justAuthenticatedRef.current = true;
       loginSuccess(auth);
       toast.success(`Chào mừng ${auth.fullName}!`);
-      if (fromPath) {
-        navigate(fromPath, { replace: true });
-      } else if (auth.role === 'LIBRARIAN' || auth.role === 'ADMIN') {
-        navigate('/admin/circulation', { replace: true });
+
+      const isStaffRole = auth.role === 'LIBRARIAN' || auth.role === 'ADMIN';
+      if (isStaffRole) {
+        const safeAdminPath = fromPath && fromPath.startsWith('/admin') ? fromPath : '/admin/circulation';
+        navigate(safeAdminPath, { replace: true });
       } else {
-        navigate('/reader/account', { replace: true });
+        const safeReaderPath =
+          fromPath && !fromPath.startsWith('/admin') ? fromPath : '/reader/account';
+        navigate(safeReaderPath, { replace: true });
       }
     } catch (err) {
+      justAuthenticatedRef.current = false;
       const parsed = extractApiError(err);
       setErrorMsg(parsed.message);
       toast.error(parsed.message);
@@ -121,6 +138,20 @@ export function LoginPage() {
           <p className="mt-1 text-sm text-slate-500">
             Sử dụng tài khoản Bạn đọc hoặc Thủ thư để truy cập cổng tương ứng.
           </p>
+
+          {targetPortal === 'admin' && (
+            <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-800">
+              Bạn đang chuyển sang <strong>Quầy Thủ Thư</strong> — vui lòng đăng nhập bằng tài khoản
+              Thủ thư (<span className="font-mono">librarian</span>).
+            </div>
+          )}
+
+          {targetPortal === 'reader' && (
+            <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+              Bạn đang chuyển sang <strong>Cổng Bạn Đọc</strong> — vui lòng đăng nhập bằng tài khoản
+              Bạn đọc.
+            </div>
+          )}
 
           {errorMsg && (
             <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
+import { useEffect, type ReactNode } from 'react';
+import { createBrowserRouter, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { LibrarianShell } from '@/app/layouts/LibrarianShell';
 import { ReaderShell } from '@/app/layouts/ReaderShell';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -17,19 +17,63 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
   const location = useLocation();
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: location.pathname + location.search, portal: 'reader' }}
+      />
+    );
   }
   return <>{children}</>;
 }
 
+function ReaderPortalGuard({ children }: { children: ReactNode }) {
+  const { session, isAuthenticated, isStaff, logout } = useAuth();
+
+  useEffect(() => {
+    if (isAuthenticated && isStaff && session) {
+      logout({
+        reason: `Đã tự động đăng xuất tài khoản ${session.username} khi chuyển sang Cổng Bạn Đọc.`,
+      });
+    }
+  }, [isAuthenticated, isStaff, session, logout]);
+
+  if (isAuthenticated && isStaff) {
+    return null;
+  }
+
+  return <>{children}</>;
+}
+
 function RequireStaff({ children }: { children: ReactNode }) {
-  const { isAuthenticated, isStaff } = useAuth();
+  const { session, isAuthenticated, isStaff, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (isAuthenticated && !isStaff && session) {
+      logout({
+        reason: `Đã tự động đăng xuất tài khoản ${session.username} để chuyển sang Quầy Thủ Thư.`,
+      });
+      navigate('/login', {
+        replace: true,
+        state: { from: location.pathname + location.search, portal: 'admin' },
+      });
+    }
+  }, [isAuthenticated, isStaff, session, logout, navigate, location.pathname, location.search]);
+
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: location.pathname + location.search, portal: 'admin' }}
+      />
+    );
   }
   if (!isStaff) {
-    return <Navigate to="/reader/account" replace />;
+    return null;
   }
   return <>{children}</>;
 }
@@ -45,7 +89,11 @@ export const router = createBrowserRouter([
   },
   {
     path: '/',
-    element: <ReaderShell />,
+    element: (
+      <ReaderPortalGuard>
+        <ReaderShell />
+      </ReaderPortalGuard>
+    ),
     children: [
       {
         index: true,

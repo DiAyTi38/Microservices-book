@@ -66,8 +66,12 @@ apiClient.interceptors.request.use((config) => {
     config.baseURL = base;
   }
 
+  const requestUrl = config.url || '';
+  const isAuthEndpoint =
+    requestUrl.includes('/api/auth/login') || requestUrl.includes('/api/auth/register');
+
   const token = getStoredToken();
-  if (token && !config.headers.Authorization) {
+  if (token && !isAuthEndpoint && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
