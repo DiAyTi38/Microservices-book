@@ -7,15 +7,11 @@ import com.pandora.fine.dto.external.NotificationSendRequest;
 import com.pandora.fine.dto.external.OverdueLoanDto;
 import com.pandora.fine.dto.response.JobExecutionLogResponse;
 import com.pandora.fine.dto.response.JobStatusResponse;
-import com.pandora.fine.entity.Fine;
 import com.pandora.fine.entity.JobExecutionLog;
-import com.pandora.fine.enums.FineStatus;
-import com.pandora.fine.enums.FineType;
 import com.pandora.fine.enums.JobStatus;
 import com.pandora.fine.enums.JobTriggerType;
 import com.pandora.fine.exception.ApiException;
 import com.pandora.fine.integration.gateway.FineIntegrationGateway;
-import com.pandora.fine.repository.FineRepository;
 import com.pandora.fine.repository.JobExecutionLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +37,7 @@ public class OverdueScanService {
 
     public static final String JOB_NAME = "OVERDUE_FINE_SCANNER";
 
-    private final FineRepository fineRepository;
+    private final OverdueFineUpsertTxService overdueFineUpsertTxService;
     private final JobExecutionLogRepository jobExecutionLogRepository;
     private final FineCalculator fineCalculator;
     private final FineIntegrationGateway integrationGateway;
@@ -55,8 +51,10 @@ public class OverdueScanService {
 
     /**
      * Executes the idempotent overdue fine scan & card lock workflow.
-     * Intentionally not wrapped in a single @Transactional so JobExecutionLog is always persisted
-     * even if downstream services fail partway through.
+     * Intentionally not wrapped in a single @Transactional: each loan is upserted in its own
+     * REQUIRES_NEW transaction with isolated error handling so a concurrent conflict on one loan
+     * (e.g. OptimisticLockException or UNIQUE(loan_id) during simultaneous check-in) never aborts
+     * remaining loans in the batch.
      */
     public JobExecutionLogResponse runOverdueScan(JobTriggerType triggerType) {
         if (!running.compareAndSet(false, true)) {
@@ -73,6 +71,8 @@ public class OverdueScanService {
         long startNanos = System.nanoTime();
         int scannedCount = 0;
         int affectedCount = 0;
+        int skippedCount = 0;
+        int loanFailures = 0;
         int cardLockFailures = 0;
         JobStatus status = JobStatus.SUCCESS;
         String message;
@@ -87,72 +87,59 @@ public class OverdueScanService {
             Set<String> lockedCardsInRun = new HashSet<>();
 
             for (OverdueLoanDto loan : overdueLoans) {
-                FineCalculator.CalculationResult calc = fineCalculator.calculate(loan.dueDate(), today);
-                if (!calc.isFineable()) {
-                    continue;
-                }
-
-                Fine existing = fineRepository.findByLoanId(loan.loanId()).orElse(null);
-                if (existing != null) {
-                    if (existing.getStatus() != FineStatus.UNPAID || existing.getReturnedDate() != null) {
+                try {
+                    if (loan == null || loan.loanId() == null || loan.dueDate() == null) {
+                        loanFailures++;
+                        log.warn("Skipping malformed overdue loan payload: {}", loan);
                         continue;
                     }
-                    existing.setDaysLate(calc.daysLate());
-                    existing.setDailyRate(calc.dailyRate());
-                    existing.setAmount(calc.amount());
-                    existing.setLastCalculatedAt(now);
-                    existing.setCardNumber(loan.cardNumber());
-                    existing.setPatronName(loan.patronName());
-                    existing.setPatronEmail(loan.patronEmail());
-                    existing.setBookTitle(loan.bookTitle());
-                    existing.setCopyBarcode(loan.copyBarcode());
-                    fineRepository.save(existing);
-                } else {
-                    Fine created = Fine.builder()
-                            .loanId(loan.loanId())
-                            .patronId(loan.patronId())
-                            .cardNumber(loan.cardNumber())
-                            .patronName(loan.patronName())
-                            .patronEmail(loan.patronEmail())
-                            .bookTitle(loan.bookTitle())
-                            .copyBarcode(loan.copyBarcode())
-                            .dueDate(loan.dueDate())
-                            .returnedDate(null)
-                            .daysLate(calc.daysLate())
-                            .dailyRate(calc.dailyRate())
-                            .replacementFee(0L)
-                            .amount(calc.amount())
-                            .fineType(FineType.OVERDUE)
-                            .status(FineStatus.UNPAID)
-                            .lastCalculatedAt(now)
-                            .build();
-                    fineRepository.save(created);
-                }
 
-                affectedCount++;
-
-                if (calc.cardLockRequired() && lockedCardsInRun.add(loan.cardNumber())) {
-                    try {
-                        integrationGateway.lockCardForOverdue(loan.cardNumber());
-                    } catch (Exception ex) {
-                        cardLockFailures++;
-                        log.warn("Failed to lock card {} for overdue loan {}: {}",
-                                loan.cardNumber(), loan.loanId(), ex.getMessage());
+                    FineCalculator.CalculationResult calc = fineCalculator.calculate(loan.dueDate(), today);
+                    if (!calc.isFineable()) {
+                        skippedCount++;
+                        continue;
                     }
-                }
 
-                sendOverdueLockNoticeBestEffort(loan, calc);
+                    boolean upserted = overdueFineUpsertTxService.upsertOverdueFine(loan, calc, now);
+                    if (!upserted) {
+                        skippedCount++;
+                        continue;
+                    }
+
+                    affectedCount++;
+
+                    if (calc.cardLockRequired() && lockedCardsInRun.add(loan.cardNumber())) {
+                        try {
+                            integrationGateway.lockCardForOverdue(loan.cardNumber());
+                        } catch (Exception ex) {
+                            cardLockFailures++;
+                            log.warn("Failed to lock card {} for overdue loan {}: {}",
+                                    loan.cardNumber(), loan.loanId(), ex.getMessage());
+                        }
+                    }
+
+                    sendOverdueLockNoticeBestEffort(loan, calc);
+                } catch (Exception ex) {
+                    loanFailures++;
+                    log.warn("Failed processing overdue loan {}: [{}] {}",
+                            loan != null ? loan.loanId() : null,
+                            ex.getClass().getSimpleName(),
+                            ex.getMessage());
+                }
             }
 
-            if (cardLockFailures > 0) {
-                status = JobStatus.PARTIAL_SUCCESS;
+            int successfulLocks = Math.max(0, lockedCardsInRun.size() - cardLockFailures);
+            if (loanFailures > 0 || cardLockFailures > 0) {
+                status = (affectedCount == 0 && skippedCount == 0 && loanFailures > 0)
+                        ? JobStatus.FAILED
+                        : JobStatus.PARTIAL_SUCCESS;
                 message = String.format(
-                        "Scanned %d overdue loans, upserted %d fines, locked %d cards (%d lock failures)",
-                        scannedCount, affectedCount, lockedCardsInRun.size() - cardLockFailures, cardLockFailures);
+                        "Scanned %d overdue loans, upserted %d fines, locked %d cards (%d loan failures, %d lock failures)",
+                        scannedCount, affectedCount, successfulLocks, loanFailures, cardLockFailures);
             } else {
                 message = String.format(
                         "Scanned %d overdue loans, upserted %d fines, locked %d cards",
-                        scannedCount, affectedCount, lockedCardsInRun.size());
+                        scannedCount, affectedCount, successfulLocks);
             }
         } catch (Exception ex) {
             status = JobStatus.FAILED;
