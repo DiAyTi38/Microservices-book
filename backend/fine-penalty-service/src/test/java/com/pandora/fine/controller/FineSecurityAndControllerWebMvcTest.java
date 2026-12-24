@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -179,5 +180,27 @@ class FineSecurityAndControllerWebMvcTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.validationErrors.paymentMethod").exists());
+    }
+
+    @Test
+    void shouldAllowInternalSecretAndForbidReaderOnSnapshotSync() throws Exception {
+        String readerJwt = generateJwt(5L, "reader4", "READER", "PDR-2026-0004");
+
+        mockMvc.perform(patch("/api/fines/patron/5/snapshot")
+                        .header("Authorization", "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patronName\":\"Pham Duc Huy\",\"patronEmail\":\"reader4@gmail.com\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        when(fineService.syncUnpaidPatronSnapshot(5L, "Pham Duc Huy", "reader4@gmail.com"))
+                .thenReturn(1);
+
+        mockMvc.perform(patch("/api/fines/patron/5/snapshot")
+                        .header(InternalApiKeyFilter.INTERNAL_SECRET_HEADER, INTERNAL_SECRET)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patronName\":\"Pham Duc Huy\",\"patronEmail\":\"reader4@gmail.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedFines").value(1));
     }
 }

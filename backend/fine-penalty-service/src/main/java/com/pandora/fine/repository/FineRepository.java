@@ -5,6 +5,7 @@ import com.pandora.fine.enums.FineStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -54,6 +55,18 @@ public interface FineRepository extends JpaRepository<Fine, Long> {
             @Param("patronId") Long patronId,
             @Param("cardNumber") String cardNumber,
             Pageable pageable);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Fine f
+            SET f.patronName = :patronName, f.patronEmail = :patronEmail
+            WHERE f.patronId = :patronId AND f.status = :status
+            """)
+    int updatePatronSnapshotByPatronIdAndStatus(
+            @Param("patronId") Long patronId,
+            @Param("status") FineStatus status,
+            @Param("patronName") String patronName,
+            @Param("patronEmail") String patronEmail);
 
     interface PatronFineTotalProjection {
         Long getPatronId();

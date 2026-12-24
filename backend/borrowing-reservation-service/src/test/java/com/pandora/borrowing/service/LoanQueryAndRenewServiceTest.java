@@ -164,6 +164,39 @@ class LoanQueryAndRenewServiceTest {
         assertThat(items.get(0).daysLate()).isZero();
     }
 
+    @Test
+    void renewRefreshesStalePatronEmailAndNameFromIdentityService() {
+        Loan loan = sampleLoan(1L, 2L, LocalDate.of(2026, 12, 24), 0);
+        when(loanRepository.findById(1L)).thenReturn(Optional.of(loan));
+        when(identityClient.validateCard("PDR-2026-0001")).thenReturn(new CardValidationResponse(
+                true, "PDR-2026-0001", 2L, "Nguyen Minh Anh New", "reader1@gmail.com",
+                "ACTIVE", LocalDate.of(2027, 12, 31), null
+        ));
+        when(fineClient.getUnpaidSummary(2L)).thenReturn(new UnpaidFineSummaryResponse(2L, 0, 0L));
+        when(loanRepository.saveAndFlush(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse response = service.renewLoan(1L, reader1);
+
+        assertThat(response.patronEmail()).isEqualTo("reader1@gmail.com");
+        assertThat(response.patronName()).isEqualTo("Nguyen Minh Anh New");
+
+        ArgumentCaptor<SendNotificationRequest> notifCaptor = ArgumentCaptor.forClass(SendNotificationRequest.class);
+        verify(notificationClient).sendNotification(notifCaptor.capture());
+        assertThat(notifCaptor.getValue().recipientEmail()).isEqualTo("reader1@gmail.com");
+        assertThat(notifCaptor.getValue().recipientName()).isEqualTo("Nguyen Minh Anh New");
+    }
+
+    @Test
+    void syncActivePatronSnapshotNormalizesValues() {
+        when(loanRepository.updatePatronSnapshotByPatronIdAndStatus(
+                2L, LoanStatus.ACTIVE, "Nguyen Minh Anh", "reader1@gmail.com"
+        )).thenReturn(2);
+
+        int updated = service.syncActivePatronSnapshot(2L, "  Nguyen Minh Anh ", " Reader1@Gmail.com ");
+
+        assertThat(updated).isEqualTo(2);
+    }
+
     private Loan sampleLoan(Long id, Long patronId, LocalDate dueDate, int renewalCount) {
         return Loan.builder()
                 .id(id)

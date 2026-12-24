@@ -4,11 +4,13 @@ import com.pandora.identity.domain.CardStatus;
 import com.pandora.identity.dto.PagedResponse;
 import com.pandora.identity.dto.PatronStatsResponse;
 import com.pandora.identity.dto.PatronSummaryResponse;
+import com.pandora.identity.dto.UpdateMyProfileRequest;
 import com.pandora.identity.security.UserPrincipal;
 import com.pandora.identity.service.PatronService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -43,6 +45,14 @@ public class PatronController {
     @Operation(summary = "Get current authenticated patron profile and member card")
     public ResponseEntity<PatronSummaryResponse> getMyProfile(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(patronService.getPatronById(principal.getId()));
+    }
+
+    @PutMapping("/me")
+    @Operation(summary = "Update current authenticated patron profile (fullName, email, phone)")
+    public ResponseEntity<PatronSummaryResponse> updateMyProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody UpdateMyProfileRequest request) {
+        return ResponseEntity.ok(patronService.updateMyProfile(principal.getId(), request));
     }
 
     @GetMapping("/{id}")

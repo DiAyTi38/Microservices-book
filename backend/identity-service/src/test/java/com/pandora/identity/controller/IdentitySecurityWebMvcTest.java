@@ -4,6 +4,7 @@ import com.pandora.identity.domain.CardStatus;
 import com.pandora.identity.domain.RoleName;
 import com.pandora.identity.dto.CardResponse;
 import com.pandora.identity.dto.CardValidationResponse;
+import com.pandora.identity.dto.PatronSummaryResponse;
 import com.pandora.identity.exception.GlobalExceptionHandler;
 import com.pandora.identity.security.InternalApiKeyFilter;
 import com.pandora.identity.security.JwtAuthenticationFilter;
@@ -147,6 +148,42 @@ class IdentitySecurityWebMvcTest {
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"ab\",\"password\":\"123\",\"fullName\":\"\",\"email\":\"not-an-email\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.validationErrors.email").exists());
+    }
+
+    @Test
+    void updateMyProfile_asAuthenticatedReader_returns200() throws Exception {
+        String readerJwt = jwtService.generateToken(
+                new UserPrincipal(2L, "reader1", "", "Reader", "reader1@pandora.local", RoleName.READER),
+                "PDR-2026-0001"
+        );
+        when(patronService.updateMyProfile(eq(2L), any())).thenReturn(new PatronSummaryResponse(
+                2L, "reader1", "Nguyen Minh Anh", "reader1@gmail.com", "0909123456",
+                "PDR-2026-0001", CardStatus.ACTIVE, LocalDate.now(), LocalDate.now().plusYears(1), null
+        ));
+
+        mockMvc.perform(put("/api/patrons/me")
+                        .header("Authorization", "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Nguyen Minh Anh\",\"email\":\"reader1@gmail.com\",\"phone\":\"0909123456\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("reader1@gmail.com"))
+                .andExpect(jsonPath("$.phone").value("0909123456"));
+    }
+
+    @Test
+    void updateMyProfile_invalidEmail_returns400ValidationFailed() throws Exception {
+        String readerJwt = jwtService.generateToken(
+                new UserPrincipal(2L, "reader1", "", "Reader", "reader1@pandora.local", RoleName.READER),
+                "PDR-2026-0001"
+        );
+
+        mockMvc.perform(put("/api/patrons/me")
+                        .header("Authorization", "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Nguyen Minh Anh\",\"email\":\"bad-email\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.validationErrors.email").exists());

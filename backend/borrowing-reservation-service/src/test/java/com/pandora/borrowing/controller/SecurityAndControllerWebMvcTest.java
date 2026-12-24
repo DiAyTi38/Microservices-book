@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -152,6 +153,28 @@ class SecurityAndControllerWebMvcTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.validationErrors.copyBarcode").exists());
+    }
+
+    @Test
+    void syncActivePatronSnapshotRequiresInternalSecret() throws Exception {
+        String readerJwt = buildJwt("reader1", 2L, "READER", "PDR-2026-0001");
+
+        mockMvc.perform(patch("/api/loans/patron/2/snapshot")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patronName\":\"Nguyen Minh Anh\",\"patronEmail\":\"reader1@gmail.com\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        when(loanQueryAndRenewService.syncActivePatronSnapshot(2L, "Nguyen Minh Anh", "reader1@gmail.com"))
+                .thenReturn(1);
+
+        mockMvc.perform(patch("/api/loans/patron/2/snapshot")
+                        .header("X-Internal-Secret", INTERNAL_SECRET)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patronName\":\"Nguyen Minh Anh\",\"patronEmail\":\"reader1@gmail.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedLoans").value(1));
     }
 
     private String buildJwt(String sub, Long userId, String role, String cardNumber) {

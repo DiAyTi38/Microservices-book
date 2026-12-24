@@ -6,6 +6,8 @@ import com.pandora.identity.domain.User;
 import com.pandora.identity.dto.PagedResponse;
 import com.pandora.identity.dto.PatronStatsResponse;
 import com.pandora.identity.dto.PatronSummaryResponse;
+import com.pandora.identity.dto.UpdateMyProfileRequest;
+import com.pandora.identity.exception.DuplicateResourceException;
 import com.pandora.identity.repository.CardValidationProjection;
 import com.pandora.identity.repository.MemberCardRepository;
 import com.pandora.identity.repository.PatronDirectoryProjection;
@@ -27,6 +29,8 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -42,12 +46,14 @@ class PatronServiceTest {
     private MemberCardRepository memberCardRepository;
     @Mock
     private UserRepository userRepository;
+    @Mock
+    private PatronSnapshotSyncClient patronSnapshotSyncClient;
 
     private PatronService patronService;
 
     @BeforeEach
     void setUp() {
-        patronService = new PatronService(memberCardRepository, userRepository, FIXED_CLOCK);
+        patronService = new PatronService(memberCardRepository, userRepository, FIXED_CLOCK, patronSnapshotSyncClient);
     }
 
     @Test
@@ -121,6 +127,52 @@ class PatronServiceTest {
         assertEquals(3L, stats.activeCards());
         assertEquals(1L, stats.lockedCards());
         assertEquals(0L, stats.expiredCards());
+    }
+
+    @Test
+    void updateMyProfile_updatesFieldsNormalizesEmailAndSyncsSnapshots() {
+        User existing = User.builder()
+                .id(2L)
+                .username("reader1")
+                .fullName("Nguyen Minh Anh")
+                .email("reader1@pandora.local")
+                .phone("0901000001")
+                .build();
+        when(userRepository.findById(2L)).thenReturn(Optional.of(existing));
+        when(userRepository.existsByEmailIgnoreCaseAndIdNot("reader1@gmail.com", 2L)).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(memberCardRepository.findValidationProjectionByUserId(2L)).thenReturn(Optional.empty());
+
+        PatronSummaryResponse updated = patronService.updateMyProfile(
+                2L,
+                new UpdateMyProfileRequest("  Nguyen Minh Anh Updated ", " Reader1@Gmail.com ", " 0987654321 ")
+        );
+
+        assertEquals("Nguyen Minh Anh Updated", updated.fullName());
+        assertEquals("reader1@gmail.com", updated.email());
+        assertEquals("0987654321", updated.phone());
+        verify(patronSnapshotSyncClient).syncBestEffort(2L, "Nguyen Minh Anh Updated", "reader1@gmail.com");
+    }
+
+    @Test
+    void updateMyProfile_rejectsDuplicateEmailBelongingToAnotherUser() {
+        User existing = User.builder()
+                .id(2L)
+                .username("reader1")
+                .fullName("Nguyen Minh Anh")
+                .email("reader1@pandora.local")
+                .build();
+        when(userRepository.findById(2L)).thenReturn(Optional.of(existing));
+        when(userRepository.existsByEmailIgnoreCaseAndIdNot("taken@gmail.com", 2L)).thenReturn(true);
+
+        DuplicateResourceException ex = assertThrows(
+                DuplicateResourceException.class,
+                () -> patronService.updateMyProfile(2L, new UpdateMyProfileRequest("Nguyen Minh Anh", "taken@gmail.com", null))
+        );
+
+        assertEquals("EMAIL_EXISTS", ex.getErrorCode());
+        verify(userRepository, never()).save(any());
+        verify(patronSnapshotSyncClient, never()).syncBestEffort(any(), any(), any());
     }
 
     private PatronDirectoryProjection directoryRow(

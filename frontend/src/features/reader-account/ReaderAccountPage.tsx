@@ -9,9 +9,13 @@ import {
   CheckCircle2,
   ChevronRight,
   CreditCard,
+  Mail,
+  Pencil,
+  Phone,
   QrCode,
   RefreshCw,
   ShieldAlert,
+  UserRound,
   Wallet,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -30,6 +34,7 @@ import { extractApiError } from '@/lib/error-mapper';
 import { calculateLoanProgress, cn, formatDate, formatVnd, getInitials } from '@/lib/formatters';
 import { queryKeys } from '@/lib/query-keys';
 import type { LoanResponse } from '@/types/borrowing';
+import { EditProfileModal } from './EditProfileModal';
 
 interface ReaderOutletCtx {
   openNotifications: () => void;
@@ -186,6 +191,7 @@ export function ReaderAccountPage() {
   const outletCtx = useOutletContext<ReaderOutletCtx | undefined>();
   const queryClient = useQueryClient();
   const [cardModalOpen, setCardModalOpen] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [renewingId, setRenewingId] = useState<number | null>(null);
 
   const patronId = session?.userId ?? 0;
@@ -349,6 +355,59 @@ export function ReaderAccountPage() {
         </div>
       </section>
 
+      {/* Thông tin cá nhân & Liên hệ */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-900">Thông tin tài khoản</h2>
+            <p className="text-xs text-slate-500">
+              Email này được dùng để nhận xác nhận mượn sách, gia hạn, nhắc hạn và biên lai phạt
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!profile}
+            onClick={() => setEditProfileOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Chỉnh sửa thông tin
+          </button>
+        </div>
+
+        <dl className="mt-3.5 grid gap-3 sm:grid-cols-3">
+          <div className="flex items-start gap-2.5 rounded-xl bg-slate-50/80 p-3">
+            <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+            <div className="min-w-0">
+              <dt className="text-[11px] font-semibold text-slate-400">Tên đăng nhập</dt>
+              <dd className="mt-0.5 truncate font-mono text-xs font-bold text-slate-800">
+                {profile?.username ?? session?.username ?? '—'}
+              </dd>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-xl bg-slate-50/80 p-3">
+            <Mail className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            <div className="min-w-0">
+              <dt className="text-[11px] font-semibold text-slate-400">Email nhận thông báo</dt>
+              <dd className="mt-0.5 truncate text-xs font-bold text-slate-800">
+                {profile?.email ?? session?.email ?? '—'}
+              </dd>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-xl bg-slate-50/80 p-3">
+            <Phone className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div className="min-w-0">
+              <dt className="text-[11px] font-semibold text-slate-400">Số điện thoại</dt>
+              <dd className="mt-0.5 truncate text-xs font-bold text-slate-800 tabular-nums">
+                {profile?.phone || <span className="font-normal text-slate-400 italic">Chưa cập nhật</span>}
+              </dd>
+            </div>
+          </div>
+        </dl>
+      </section>
+
       {/* Cảnh báo nếu thẻ đang bị khóa */}
       {profile?.cardStatus === 'LOCKED' && (
         <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
@@ -493,6 +552,13 @@ export function ReaderAccountPage() {
           </div>
         )}
       </section>
+
+      {/* Modal Chỉnh sửa thông tin cá nhân */}
+      <EditProfileModal
+        open={editProfileOpen}
+        onClose={() => setEditProfileOpen(false)}
+        profile={profile}
+      />
 
       {/* Modal Mã Quét Mượn Trả (Code128 Barcode + QR) */}
       <Modal
