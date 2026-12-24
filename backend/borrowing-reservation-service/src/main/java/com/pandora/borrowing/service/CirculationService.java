@@ -70,6 +70,19 @@ public class CirculationService {
             );
         }
 
+        // 2b. Real-time local guard in S3: block checkout if patron has any active loan overdue >= 4 days (beyond 3-day grace)
+        LocalDate overdueCutoff = LocalDate.now(clock).minusDays(BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS);
+        if (loanRepository.existsByPatronIdAndStatusAndDueDateLessThanEqual(
+                card.patronId(), LoanStatus.ACTIVE, overdueCutoff)) {
+            throw new BusinessException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "OVERDUE_LOAN_EXISTS",
+                    "Patron has an active loan overdue by at least "
+                            + BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS
+                            + " days and cannot borrow additional books"
+            );
+        }
+
         // 3. Verify zero unpaid fines in S4 (fail-closed)
         UnpaidFineSummaryResponse fineSummary = downstreamGateway.getUnpaidFineSummary(card.patronId());
         if (fineSummary.totalUnpaidAmount() > 0 || fineSummary.unpaidCount() > 0) {

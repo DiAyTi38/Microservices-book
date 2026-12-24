@@ -23,6 +23,12 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
 
     boolean existsByCopyBarcodeAndStatus(String copyBarcode, LoanStatus status);
 
+    boolean existsByPatronIdAndStatusAndDueDateLessThanEqual(
+            Long patronId,
+            LoanStatus status,
+            LocalDate cutoffDate
+    );
+
     Optional<Loan> findByCopyBarcodeAndStatus(String copyBarcode, LoanStatus status);
 
     Page<Loan> findByPatronId(Long patronId, Pageable pageable);

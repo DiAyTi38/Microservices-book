@@ -249,7 +249,10 @@ export function CirculationDeskPage() {
   const unpaidAmount = patronUnpaidQuery.data?.totalUnpaidAmount ?? 0;
   const overdueLoansCount = patronSummaryQuery.data?.overdueCount ?? 0;
   const canCheckout =
-    Boolean(patron?.valid) && unpaidAmount === 0 && (patronSummaryQuery.data?.activeLoansCount ?? 0) < 5;
+    Boolean(patron?.valid) &&
+    unpaidAmount === 0 &&
+    overdueLoansCount === 0 &&
+    (patronSummaryQuery.data?.activeLoansCount ?? 0) < 5;
 
   return (
     <div className="space-y-6">
@@ -472,6 +475,10 @@ export function CirculationDeskPage() {
                       <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">
                         Đang nợ phạt: {formatVnd(unpaidAmount)}
                       </div>
+                    ) : overdueLoansCount > 0 ? (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                        Có {overdueLoansCount} sách quá hạn (≥ 4 ngày) — Tạm ngưng cho mượn
+                      </div>
                     ) : (
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
                         Thẻ hợp lệ — Sẵn sàng cho mượn
@@ -496,26 +503,28 @@ export function CirculationDeskPage() {
                     </div>
                   </div>
 
-                  {/* Chỉ dẫn Spec v1.1 khi thẻ bị khóa hoặc còn nợ phạt */}
-                  {(patron.status === 'LOCKED' || unpaidAmount > 0) && (
+                  {/* Chỉ dẫn Spec v1.1 khi thẻ bị khóa, còn nợ phạt hoặc có sách quá hạn >= 4 ngày */}
+                  {(patron.status === 'LOCKED' || unpaidAmount > 0 || overdueLoansCount > 0) && (
                     <div className="mt-4 w-full space-y-2.5">
                       {overdueLoansCount > 0 && (
                         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-left text-[11px] text-amber-900">
                           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                           <span>
                             <strong>Lưu ý Spec v1.1:</strong> Độc giả còn {overdueLoansCount} sách quá
-                            hạn chưa trả. Hãy bấm <strong>Check-in</strong> ở bảng bên phải trước khi
-                            thu phạt.
+                            hạn chưa trả. Hãy bấm <strong>Check-in</strong> hoặc <strong>Báo mất</strong>{' '}
+                            ở bảng bên phải trước khi cho mượn tiếp hoặc thu phạt.
                           </span>
                         </div>
                       )}
-                      <Link
-                        to={`/admin/patrons?focusPatronId=${patron.patronId}`}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a8a] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-950"
-                      >
-                        Thu phạt & Mở khóa thẻ
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      {(patron.status === 'LOCKED' || unpaidAmount > 0) && (
+                        <Link
+                          to={`/admin/patrons?focusPatronId=${patron.patronId}`}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a8a] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-950"
+                        >
+                          Thu phạt & Mở khóa thẻ
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
                     </div>
                   )}
                 </div>

@@ -357,6 +357,27 @@ class CirculationServiceTest {
         verify(fineClient, never()).settleLost(any());
     }
 
+    @Test
+    void checkoutRejectsWhenPatronHasOverdueLoanBeyondGracePeriodEvenIfCardStillActive() {
+        when(identityClient.validateCard("PDR-2026-0001")).thenReturn(activeCard());
+        when(loanRepository.countByPatronIdAndStatus(2L, LoanStatus.ACTIVE)).thenReturn(1L);
+        LocalDate expectedCutoff = LocalDate.of(2026, 12, 11); // FIXED_CLOCK 2026-12-15 - 4 days
+        when(loanRepository.existsByPatronIdAndStatusAndDueDateLessThanEqual(2L, LoanStatus.ACTIVE, expectedCutoff))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> circulationService.checkout(new CheckoutRequest("PDR-2026-0001", "BC-0009"), librarian))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(be.getErrorCode()).isEqualTo("OVERDUE_LOAN_EXISTS");
+                });
+
+        verify(fineClient, never()).getUnpaidSummary(any());
+        verify(catalogClient, never()).updateCopyStatus(any(), any());
+        verify(loanRepository, never()).saveAndFlush(any());
+    }
+
     private void stubValidCheckoutPreconditions() {
         when(identityClient.validateCard("PDR-2026-0001")).thenReturn(activeCard());
         when(loanRepository.countByPatronIdAndStatus(2L, LoanStatus.ACTIVE)).thenReturn(1L);
