@@ -194,24 +194,16 @@ export function PatronAccountsPage() {
     }
 
     setPayingAll(true);
-    let paidCount = 0;
-    let unlocked = false;
     try {
-      for (const fine of payableFines) {
-        const res = await fineApi.payFine(fine.id, {
-          paymentMethod,
-          referenceCode:
-            paymentMethod === 'VIETQR'
-              ? vietQrRef.trim() || `VQR-${Date.now()}`
-              : undefined,
-        });
-        paidCount += 1;
-        if (res.cardUnlocked) unlocked = true;
-      }
+      const res = await fineApi.payBatchFines({
+        fineIds: payableFines.map((f) => f.id),
+        paymentMethod,
+        referenceCode: paymentMethod === 'VIETQR' ? vietQrRef.trim() || undefined : undefined,
+      });
       toast.success(
-        unlocked
-          ? `Đã thu ${paidCount} khoản phạt (${formatVnd(totalPayableNow)}) và TỰ ĐỘNG MỞ KHÓA THẺ!`
-          : `Đã thu thành công ${paidCount} khoản phạt (${formatVnd(totalPayableNow)}).`,
+        res.cardUnlocked
+          ? `Đã thu ${res.paidCount} khoản phạt (${formatVnd(res.totalAmountPaid)} · Mã ${res.referenceCode}) và TỰ ĐỘNG MỞ KHÓA THẺ!`
+          : `Đã thu thành công ${res.paidCount} khoản phạt (${formatVnd(res.totalAmountPaid)} · Mã ${res.referenceCode}).`,
       );
       setCashTendered('');
       setVietQrRef('');

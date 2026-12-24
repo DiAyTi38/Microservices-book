@@ -3,6 +3,7 @@ package com.pandora.fine.controller;
 import com.pandora.fine.config.SecurityConfig;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
 import com.pandora.fine.dto.response.JobExecutionLogResponse;
+import com.pandora.fine.dto.response.PayBatchFinesResponse;
 import com.pandora.fine.dto.response.PayFineResponse;
 import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
@@ -33,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -239,5 +241,43 @@ class FineSecurityAndControllerWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.amount").value(195000))
                 .andExpect(jsonPath("$.status").value("UNPAID"));
+    }
+
+    @Test
+    void shouldAllowLibrarianAndForbidReaderOnPayBatchFines() throws Exception {
+        String readerJwt = generateJwt(5L, "reader4", "READER", "PDR-2026-0004");
+        String librarianJwt = generateJwt(1L, "librarian", "LIBRARIAN", null);
+        String payload = "{\"fineIds\":[1,2],\"paymentMethod\":\"VIETQR\",\"referenceCode\":\"FT2635812345\"}";
+
+        mockMvc.perform(post("/api/fines/pay-batch")
+                        .header("Authorization", "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        when(paymentService.payBatchFines(any(), any())).thenReturn(new PayBatchFinesResponse(
+                25L, List.of(1L, 2L), List.of(4L, 8L), 5L, "PDR-2026-0004", 75_000L, 2,
+                PaymentMethod.VIETQR, "FT2635812345", "librarian", OffsetDateTime.now(),
+                0L, true, null
+        ));
+
+        mockMvc.perform(post("/api/fines/pay-batch")
+                        .header("Authorization", "Bearer " + librarianJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paidCount").value(2))
+                .andExpect(jsonPath("$.totalAmountPaid").value(75000))
+                .andExpect(jsonPath("$.referenceCode").value("FT2635812345"))
+                .andExpect(jsonPath("$.cardUnlocked").value(true));
+
+        mockMvc.perform(post("/api/fines/pay-batch")
+                        .header("Authorization", "Bearer " + librarianJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fineIds\":[],\"paymentMethod\":\"VIETQR\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.validationErrors.fineIds").exists());
     }
 }

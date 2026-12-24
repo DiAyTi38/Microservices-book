@@ -1,6 +1,8 @@
 package com.pandora.fine.controller;
 
+import com.pandora.fine.dto.request.PayBatchFinesRequest;
 import com.pandora.fine.dto.request.PayFineRequest;
+import com.pandora.fine.dto.response.PayBatchFinesResponse;
 import com.pandora.fine.dto.response.PayFineResponse;
 import com.pandora.fine.service.PaymentService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,11 +25,19 @@ public class PaymentController {
     private final PaymentService paymentService;
 
     @PostMapping("/{id}/pay")
-    @Operation(summary = "Collect fine payment (CASH/VIETQR) and reactivate card when patron's unpaid count reaches 0")
+    @Operation(summary = "Collect single fine payment (CASH/VIETQR) and reactivate card when patron's unpaid count reaches 0")
     public PayFineResponse payFine(
             @PathVariable Long id,
             @Valid @RequestBody PayFineRequest request,
             Authentication authentication) {
         return paymentService.payFine(id, request, authentication);
+    }
+
+    @PostMapping("/pay-batch")
+    @Operation(summary = "Atomically collect multiple fines in one transaction and one referenceCode (CASH/VIETQR)")
+    public PayBatchFinesResponse payBatchFines(
+            @Valid @RequestBody PayBatchFinesRequest request,
+            Authentication authentication) {
+        return paymentService.payBatchFines(request, authentication);
     }
 }
