@@ -10,6 +10,7 @@ import com.pandora.fine.dto.response.JobStatusResponse;
 import com.pandora.fine.entity.Fine;
 import com.pandora.fine.entity.JobExecutionLog;
 import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.enums.FineType;
 import com.pandora.fine.enums.JobStatus;
 import com.pandora.fine.enums.JobTriggerType;
 import com.pandora.fine.exception.ApiException;
@@ -119,7 +120,9 @@ public class OverdueScanService {
                             .returnedDate(null)
                             .daysLate(calc.daysLate())
                             .dailyRate(calc.dailyRate())
+                            .replacementFee(0L)
                             .amount(calc.amount())
+                            .fineType(FineType.OVERDUE)
                             .status(FineStatus.UNPAID)
                             .lastCalculatedAt(now)
                             .build();

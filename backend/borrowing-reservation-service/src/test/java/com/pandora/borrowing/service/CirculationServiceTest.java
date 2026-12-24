@@ -7,6 +7,7 @@ import com.pandora.borrowing.client.NotificationClient;
 import com.pandora.borrowing.client.dto.CardValidationResponse;
 import com.pandora.borrowing.client.dto.CopyDetailResponse;
 import com.pandora.borrowing.client.dto.SendNotificationRequest;
+import com.pandora.borrowing.client.dto.SettleLostRequest;
 import com.pandora.borrowing.client.dto.SettleReturnRequest;
 import com.pandora.borrowing.client.dto.SettleReturnResponse;
 import com.pandora.borrowing.client.dto.UnpaidFineSummaryResponse;
@@ -17,8 +18,10 @@ import com.pandora.borrowing.domain.enums.LoanEffectiveState;
 import com.pandora.borrowing.domain.enums.LoanStatus;
 import com.pandora.borrowing.dto.request.CheckinRequest;
 import com.pandora.borrowing.dto.request.CheckoutRequest;
+import com.pandora.borrowing.dto.request.ReportLostRequest;
 import com.pandora.borrowing.dto.response.CheckinResponse;
 import com.pandora.borrowing.dto.response.LoanResponse;
+import com.pandora.borrowing.dto.response.ReportLostResponse;
 import com.pandora.borrowing.exception.BusinessException;
 import com.pandora.borrowing.exception.DownstreamServiceException;
 import com.pandora.borrowing.repository.LoanRepository;
@@ -296,6 +299,62 @@ class CirculationServiceTest {
 
         verify(fineClient, never()).settleReturn(any());
         verify(loanRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void reportLostOverdueLoanMarksCopyLostSettlesFineAndClosesLoan() {
+        Loan overdueLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6)); // 9 days late -> 45,000
+        when(loanRepository.findById(4L)).thenReturn(Optional.of(overdueLoan));
+        when(fineClient.settleLost(any(SettleLostRequest.class)))
+                .thenReturn(new SettleReturnResponse(1L, 4L, 9L, 195_000L, "UNPAID"));
+        when(loanRepository.saveAndFlush(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ReportLostResponse response = circulationService.reportLost(4L, new ReportLostRequest(150_000L));
+
+        assertThat(response.loan().status()).isEqualTo(LoanStatus.LOST);
+        assertThat(response.loan().effectiveState()).isEqualTo(LoanEffectiveState.LOST);
+        assertThat(response.loan().returnedAt()).isNotNull();
+        assertThat(response.daysLate()).isEqualTo(9L);
+        assertThat(response.overdueFineAmount()).isEqualTo(45_000L);
+        assertThat(response.replacementFee()).isEqualTo(150_000L);
+        assertThat(response.totalFineAmount()).isEqualTo(195_000L);
+        assertThat(response.fineIncurred()).isTrue();
+        verify(catalogClient).updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("BORROWED", "LOST"));
+    }
+
+    @Test
+    void reportLostCompensatesCatalogStatusWhenFineServiceFails() {
+        Loan overdueLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6));
+        when(loanRepository.findById(4L)).thenReturn(Optional.of(overdueLoan));
+        when(fineClient.settleLost(any(SettleLostRequest.class))).thenThrow(
+                new DownstreamServiceException("FineClient", 500, "INTERNAL_ERROR", "S4 down"));
+
+        assertThatThrownBy(() -> circulationService.reportLost(4L, new ReportLostRequest(150_000L)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("FINE_SERVICE_UNAVAILABLE");
+
+        verify(catalogClient).updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("BORROWED", "LOST"));
+        verify(catalogClient).updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("LOST", "BORROWED"));
+        verify(loanRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void reportLostRejectsAlreadyLostLoan() {
+        Loan lostLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6));
+        lostLoan.setStatus(LoanStatus.LOST);
+        when(loanRepository.findById(4L)).thenReturn(Optional.of(lostLoan));
+
+        assertThatThrownBy(() -> circulationService.reportLost(4L, new ReportLostRequest(150_000L)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(be.getErrorCode()).isEqualTo("LOAN_ALREADY_LOST");
+                });
+
+        verify(catalogClient, never()).updateCopyStatus(any(), any());
+        verify(fineClient, never()).settleLost(any());
     }
 
     private void stubValidCheckoutPreconditions() {

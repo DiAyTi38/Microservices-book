@@ -3,6 +3,7 @@ package com.pandora.fine.controller;
 import com.pandora.fine.common.PagedResponse;
 import com.pandora.fine.dto.request.BatchPatronSummaryRequest;
 import com.pandora.fine.dto.request.CalculateFineRequest;
+import com.pandora.fine.dto.request.SettleLostRequest;
 import com.pandora.fine.dto.request.SettleReturnRequest;
 import com.pandora.fine.dto.request.UpdatePatronSnapshotRequest;
 import com.pandora.fine.dto.request.WaiveFineRequest;
@@ -52,6 +53,12 @@ public class FineController {
     @Operation(summary = "Synchronously settle and freeze fine when an overdue book is checked in before 22:00 (S3 -> S4)")
     public SettleReturnResponse settleReturn(@Valid @RequestBody SettleReturnRequest request) {
         return fineService.settleReturn(request);
+    }
+
+    @PostMapping("/settle-lost")
+    @Operation(summary = "Synchronously settle overdue fine + replacement fee when a book is reported LOST (S3 -> S4)")
+    public SettleReturnResponse settleLost(@Valid @RequestBody SettleLostRequest request) {
+        return fineService.settleLost(request);
     }
 
     @GetMapping("/patron/{patronId}")

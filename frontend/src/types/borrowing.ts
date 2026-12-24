@@ -59,3 +59,18 @@ export interface CheckoutRequest {
 export interface CheckinRequest {
   copyBarcode: string;
 }
+
+export interface ReportLostRequest {
+  replacementFee: number;
+}
+
+export interface ReportLostResponse {
+  loan: LoanResponse;
+  daysLate: number;
+  effectiveStateBeforeLost: LoanEffectiveState;
+  overdueFineAmount: number;
+  replacementFee: number;
+  totalFineAmount: number;
+  fineIncurred: boolean;
+  fineSettlement: SettleReturnResponse | null;
+}

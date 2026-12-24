@@ -588,6 +588,9 @@ export function PatronAccountsPage() {
                   <div className="space-y-2.5">
                     {unpaidFines.map((fine) => {
                       const isReturned = Boolean(fine.returnedDate);
+                      const isLostBook = fine.fineType === 'LOST_BOOK';
+                      const replacementFee = fine.replacementFee ?? 0;
+                      const overduePart = Math.max(0, fine.amount - replacementFee);
                       return (
                         <div
                           key={fine.id}
@@ -599,35 +602,51 @@ export function PatronAccountsPage() {
                           )}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <p className="font-bold text-slate-900">{fine.bookTitle}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-bold text-slate-900">{fine.bookTitle}</p>
+                              {isLostBook && <Badge variant="rose">Mất sách</Badge>}
+                            </div>
                             <span className="shrink-0 text-sm font-extrabold text-rose-600 tabular-nums">
                               {formatVnd(fine.amount)}
                             </span>
                           </div>
                           <p className="mt-1 text-slate-500 tabular-nums">
-                            Mã: <span className="font-mono font-semibold">{fine.copyBarcode}</span> · Trễ{' '}
-                            <strong className="text-rose-700">{fine.daysLate} ngày</strong> ×{' '}
-                            {formatVnd(fine.dailyRate)}/ngày
+                            Mã: <span className="font-mono font-semibold">{fine.copyBarcode}</span>
+                            {isLostBook ? (
+                              <>
+                                {' '}· Đền sách <strong className="text-rose-700">{formatVnd(replacementFee)}</strong>
+                                {overduePart > 0 && (
+                                  <> + Trễ {fine.daysLate} ngày ({formatVnd(overduePart)})</>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                {' '}· Trễ <strong className="text-rose-700">{fine.daysLate} ngày</strong> ×{' '}
+                                {formatVnd(fine.dailyRate)}/ngày
+                              </>
+                            )}
                           </p>
 
                           {!isReturned ? (
                             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-100/80 px-2.5 py-2 text-[11px] text-amber-950">
                               <span className="flex items-center gap-1 font-semibold">
                                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" />
-                                Chưa trả sách (bắt buộc Check-in trước)
+                                Chưa trả / chưa báo mất (xử lý tại Quầy Lưu Hành trước)
                               </span>
                               <Link
                                 to={`/admin/circulation?checkinBarcode=${encodeURIComponent(fine.copyBarcode)}&cardNumber=${encodeURIComponent(fine.cardNumber)}`}
                                 className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 font-bold text-white hover:bg-amber-800"
                               >
-                                Check-in ngay
+                                Xử lý ngay
                                 <ArrowRight className="h-3 w-3" />
                               </Link>
                             </div>
                           ) : (
                             <div className="mt-2 flex items-center justify-between text-[11px]">
                               <span className="font-semibold text-emerald-700">
-                                Đã chốt ngày trả: {formatDate(fine.returnedDate)}
+                                {isLostBook
+                                  ? `Đã chốt báo mất: ${formatDate(fine.returnedDate)}`
+                                  : `Đã chốt ngày trả: ${formatDate(fine.returnedDate)}`}
                               </span>
                               <button
                                 type="button"

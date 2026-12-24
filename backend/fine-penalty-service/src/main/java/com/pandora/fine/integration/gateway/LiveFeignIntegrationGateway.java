@@ -58,6 +58,21 @@ public class LiveFeignIntegrationGateway implements FineIntegrationGateway {
     }
 
     @Override
+    public CardResponse lockCardForLostBook(String cardNumber) {
+        try {
+            return identityServiceClient.updateCardStatus(cardNumber, CardStatusUpdateRequest.lockForLostBook());
+        } catch (CardExpiredException | CardNotFoundException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new DownstreamServiceException(
+                    "IDENTITY_SERVICE_UNAVAILABLE",
+                    "Failed to lock card " + cardNumber + " for lost book via identity-service: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    @Override
     public CardResponse unlockCard(String cardNumber) {
         try {
             return identityServiceClient.updateCardStatus(cardNumber, CardStatusUpdateRequest.activate());

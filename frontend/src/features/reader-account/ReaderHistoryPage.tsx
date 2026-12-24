@@ -15,14 +15,14 @@ export function ReaderHistoryPage() {
   const { session } = useAuth();
   const patronId = session?.userId ?? 0;
 
-  const [tab, setTab] = useState<'RETURNED' | 'ACTIVE' | 'FINES'>('RETURNED');
+  const [tab, setTab] = useState<'RETURNED' | 'ACTIVE' | 'LOST' | 'FINES'>('RETURNED');
   const [page, setPage] = useState(0);
 
   const loansQuery = useQuery({
     queryKey: queryKeys.patronLoans(patronId, tab === 'FINES' ? 'RETURNED' : tab, page),
     queryFn: () =>
       borrowingApi.getPatronLoans(patronId, {
-        status: tab === 'ACTIVE' ? 'ACTIVE' : 'RETURNED',
+        status: tab === 'ACTIVE' ? 'ACTIVE' : tab === 'LOST' ? 'LOST' : 'RETURNED',
         page,
         size: 10,
       }),
@@ -55,6 +55,7 @@ export function ReaderHistoryPage() {
         {[
           { id: 'RETURNED' as const, label: 'Lịch sử đã trả' },
           { id: 'ACTIVE' as const, label: 'Đang mượn' },
+          { id: 'LOST' as const, label: 'Báo mất' },
           { id: 'FINES' as const, label: 'Sổ tiền phạt' },
         ].map((item) => (
           <button
@@ -86,7 +87,13 @@ export function ReaderHistoryPage() {
         ) : !loansQuery.data || loansQuery.data.items.length === 0 ? (
           <EmptyState
             icon={<BookCheck className="h-6 w-6" />}
-            title={tab === 'RETURNED' ? 'Chưa có lịch sử trả sách' : 'Không có phiếu mượn đang hoạt động'}
+            title={
+              tab === 'RETURNED'
+                ? 'Chưa có lịch sử trả sách'
+                : tab === 'LOST'
+                  ? 'Không có phiếu báo mất sách'
+                  : 'Không có phiếu mượn đang hoạt động'
+            }
           />
         ) : (
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -100,8 +107,14 @@ export function ReaderHistoryPage() {
                       {formatDate(loan.loanDate)} · Hạn: {formatDate(loan.dueDate)}
                     </p>
                     {loan.returnedAt && (
-                      <p className="mt-0.5 text-xs text-emerald-700 tabular-nums">
-                        Đã trả lúc: {formatDateTime(loan.returnedAt)}
+                      <p
+                        className={cn(
+                          'mt-0.5 text-xs tabular-nums',
+                          loan.status === 'LOST' ? 'text-rose-700' : 'text-emerald-700',
+                        )}
+                      >
+                        {loan.status === 'LOST' ? 'Đã báo mất lúc: ' : 'Đã trả lúc: '}
+                        {formatDateTime(loan.returnedAt)}
                       </p>
                     )}
                   </div>
@@ -110,7 +123,7 @@ export function ReaderHistoryPage() {
                       variant={
                         loan.status === 'RETURNED'
                           ? 'emerald'
-                          : loan.effectiveState === 'OVERDUE'
+                          : loan.status === 'LOST' || loan.effectiveState === 'OVERDUE'
                             ? 'rose'
                             : loan.effectiveState === 'GRACE'
                               ? 'amber'
@@ -119,11 +132,13 @@ export function ReaderHistoryPage() {
                     >
                       {loan.status === 'RETURNED'
                         ? 'Đã trả'
-                        : loan.effectiveState === 'OVERDUE'
-                          ? `Quá hạn ${loan.daysLate} ngày`
-                          : loan.effectiveState === 'GRACE'
-                            ? `Ân hạn (${loan.daysLate} ngày)`
-                            : 'Đang mượn'}
+                        : loan.status === 'LOST'
+                          ? 'Báo mất'
+                          : loan.effectiveState === 'OVERDUE'
+                            ? `Quá hạn ${loan.daysLate} ngày`
+                            : loan.effectiveState === 'GRACE'
+                              ? `Ân hạn (${loan.daysLate} ngày)`
+                              : 'Đang mượn'}
                     </Badge>
                     <p className="mt-1 text-[11px] text-slate-400 tabular-nums">
                       Gia hạn: {loan.renewalCount}/{loan.maxRenewals}
@@ -155,45 +170,65 @@ export function ReaderHistoryPage() {
         />
       ) : (
         <div className="space-y-3">
-          {finesQuery.data.map((fine) => (
-            <div
-              key={fine.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <div>
-                <p className="font-bold text-slate-900">{fine.bookTitle}</p>
-                <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                  Mã bản sao: <span className="font-mono">{fine.copyBarcode}</span> · Hạn trả:{' '}
-                  {formatDate(fine.dueDate)} · Trễ {fine.daysLate} ngày ({formatVnd(fine.dailyRate)}/ngày)
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {fine.returnedDate
-                    ? `Đã trả sách ngày ${formatDate(fine.returnedDate)}`
-                    : 'Chưa trả sách — cần trả tại Quầy Lưu Hành trước khi đóng phạt'}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-base font-extrabold text-slate-900 tabular-nums">
-                  {formatVnd(fine.amount)}
-                </p>
-                <Badge
-                  variant={
-                    fine.status === 'PAID'
-                      ? 'emerald'
+          {finesQuery.data.map((fine) => {
+            const isLostBook = fine.fineType === 'LOST_BOOK';
+            const replacementFee = fine.replacementFee ?? 0;
+            const overduePart = Math.max(0, fine.amount - replacementFee);
+            return (
+              <div
+                key={fine.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-bold text-slate-900">{fine.bookTitle}</p>
+                    {isLostBook && <Badge variant="rose">Mất sách</Badge>}
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                    Mã bản sao: <span className="font-mono">{fine.copyBarcode}</span> · Hạn trả:{' '}
+                    {formatDate(fine.dueDate)}
+                    {isLostBook ? (
+                      <>
+                        {' '}· Đền sách {formatVnd(replacementFee)}
+                        {overduePart > 0 ? ` + Trễ ${fine.daysLate} ngày (${formatVnd(overduePart)})` : ''}
+                      </>
+                    ) : (
+                      <>
+                        {' '}· Trễ {fine.daysLate} ngày ({formatVnd(fine.dailyRate)}/ngày)
+                      </>
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {fine.returnedDate
+                      ? isLostBook
+                        ? `Đã chốt báo mất ngày ${formatDate(fine.returnedDate)}`
+                        : `Đã trả sách ngày ${formatDate(fine.returnedDate)}`
+                      : 'Chưa trả sách — cần trả hoặc báo mất tại Quầy Lưu Hành trước khi đóng phạt'}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-base font-extrabold text-slate-900 tabular-nums">
+                    {formatVnd(fine.amount)}
+                  </p>
+                  <Badge
+                    variant={
+                      fine.status === 'PAID'
+                        ? 'emerald'
+                        : fine.status === 'WAIVED'
+                          ? 'indigo'
+                          : 'rose'
+                    }
+                  >
+                    {fine.status === 'PAID'
+                      ? 'Đã thanh toán'
                       : fine.status === 'WAIVED'
-                        ? 'indigo'
-                        : 'rose'
-                  }
-                >
-                  {fine.status === 'PAID'
-                    ? 'Đã thanh toán'
-                    : fine.status === 'WAIVED'
-                      ? 'Được miễn phạt'
-                      : 'Chưa thanh toán'}
-                </Badge>
+                        ? 'Được miễn phạt'
+                        : 'Chưa thanh toán'}
+                  </Badge>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -2,6 +2,7 @@ package com.pandora.fine.entity;
 
 import com.pandora.fine.common.TimeConstants;
 import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.enums.FineType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -68,8 +69,15 @@ public class Fine {
     @Column(name = "daily_rate", nullable = false)
     private Long dailyRate;
 
+    @Column(name = "replacement_fee", nullable = false)
+    private Long replacementFee;
+
     @Column(name = "amount", nullable = false)
     private Long amount;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "fine_type", nullable = false, length = 20)
+    private FineType fineType;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
@@ -103,8 +111,14 @@ public class Fine {
         if (this.status == null) {
             this.status = FineStatus.UNPAID;
         }
+        if (this.fineType == null) {
+            this.fineType = FineType.OVERDUE;
+        }
         if (this.dailyRate == null) {
             this.dailyRate = 5_000L;
+        }
+        if (this.replacementFee == null) {
+            this.replacementFee = 0L;
         }
     }
 

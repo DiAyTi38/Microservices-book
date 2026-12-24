@@ -2,8 +2,10 @@ package com.pandora.borrowing.controller;
 
 import com.pandora.borrowing.dto.request.CheckinRequest;
 import com.pandora.borrowing.dto.request.CheckoutRequest;
+import com.pandora.borrowing.dto.request.ReportLostRequest;
 import com.pandora.borrowing.dto.response.CheckinResponse;
 import com.pandora.borrowing.dto.response.LoanResponse;
+import com.pandora.borrowing.dto.response.ReportLostResponse;
 import com.pandora.borrowing.security.AuthenticatedPrincipal;
 import com.pandora.borrowing.service.CirculationService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -13,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,5 +45,14 @@ public class CirculationController {
             @Valid @RequestBody CheckinRequest request
     ) {
         return ResponseEntity.ok(circulationService.checkin(request));
+    }
+
+    @PostMapping("/{loanId}/lost")
+    @Operation(summary = "Report an active loan as LOST, mark copy LOST in S2, and settle overdue + replacement fine in S4")
+    public ResponseEntity<ReportLostResponse> reportLost(
+            @PathVariable("loanId") Long loanId,
+            @Valid @RequestBody(required = false) ReportLostRequest request
+    ) {
+        return ResponseEntity.ok(circulationService.reportLost(loanId, request));
     }
 }

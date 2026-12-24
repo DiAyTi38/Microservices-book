@@ -7,6 +7,8 @@ import type {
   LoanResponse,
   LoanStatus,
   PatronLoanSummaryResponse,
+  ReportLostRequest,
+  ReportLostResponse,
 } from '@/types/borrowing';
 
 export const borrowingApi = {
@@ -17,6 +19,14 @@ export const borrowingApi = {
 
   checkin: async (payload: CheckinRequest) => {
     const { data } = await apiClient.post<CheckinResponse>('/api/circulation/checkin', payload);
+    return data;
+  },
+
+  reportLost: async (loanId: number, payload: ReportLostRequest) => {
+    const { data } = await apiClient.post<ReportLostResponse>(
+      `/api/circulation/${loanId}/lost`,
+      payload,
+    );
     return data;
   },
 

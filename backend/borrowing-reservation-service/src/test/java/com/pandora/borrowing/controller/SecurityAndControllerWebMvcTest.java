@@ -1,11 +1,13 @@
 package com.pandora.borrowing.controller;
 
+import com.pandora.borrowing.client.dto.SettleReturnResponse;
 import com.pandora.borrowing.config.SecurityConfig;
 import com.pandora.borrowing.domain.enums.LoanEffectiveState;
 import com.pandora.borrowing.domain.enums.LoanStatus;
 import com.pandora.borrowing.dto.common.PagedResponse;
 import com.pandora.borrowing.dto.response.LoanFeedItemResponse;
 import com.pandora.borrowing.dto.response.LoanResponse;
+import com.pandora.borrowing.dto.response.ReportLostResponse;
 import com.pandora.borrowing.exception.GlobalExceptionHandler;
 import com.pandora.borrowing.security.InternalApiKeyFilter;
 import com.pandora.borrowing.security.JwtAuthenticationFilter;
@@ -175,6 +177,37 @@ class SecurityAndControllerWebMvcTest {
                         .content("{\"patronName\":\"Nguyen Minh Anh\",\"patronEmail\":\"reader1@gmail.com\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.updatedLoans").value(1));
+    }
+
+    @Test
+    void reportLostRequiresLibrarianOrAdminRole() throws Exception {
+        String readerJwt = buildJwt("reader4", 5L, "READER", "PDR-2026-0004");
+        mockMvc.perform(post("/api/circulation/4/lost")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"replacementFee\":150000}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        String librarianJwt = buildJwt("librarian", 1L, "LIBRARIAN", null);
+        LoanResponse lostLoan = new LoanResponse(
+                4L, 5L, "PDR-2026-0004", "Pham Duc Huy", "reader4@pandora.local",
+                3L, "BC-0005", "Designing Data-Intensive Applications", LoanStatus.LOST, LoanEffectiveState.LOST,
+                LocalDate.of(2026, 11, 22), LocalDate.of(2026, 12, 6), null,
+                0, 2, 9L, 45_000L, false, "librarian", null, null
+        );
+        when(circulationService.reportLost(eq(4L), any())).thenReturn(new ReportLostResponse(
+                lostLoan, 9L, LoanEffectiveState.OVERDUE, 45_000L, 150_000L, 195_000L, true,
+                new SettleReturnResponse(1L, 4L, 9L, 195_000L, "UNPAID")
+        ));
+
+        mockMvc.perform(post("/api/circulation/4/lost")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + librarianJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"replacementFee\":150000}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.loan.status").value("LOST"))
+                .andExpect(jsonPath("$.totalFineAmount").value(195000));
     }
 
     private String buildJwt(String sub, Long userId, String role, String cardNumber) {
