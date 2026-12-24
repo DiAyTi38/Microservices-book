@@ -7,6 +7,8 @@ import type {
   FineResponse,
   FineStatus,
   JobStatusResponse,
+  PayBatchFinesRequest,
+  PayBatchFinesResponse,
   PayFineRequest,
   PayFineResponse,
   UnpaidSummaryResponse,
@@ -60,6 +62,11 @@ export const fineApi = {
 
   payFine: async (fineId: number, payload: PayFineRequest) => {
     const { data } = await apiClient.post<PayFineResponse>(`/api/fines/${fineId}/pay`, payload);
+    return data;
+  },
+
+  payBatchFines: async (payload: PayBatchFinesRequest) => {
+    const { data } = await apiClient.post<PayBatchFinesResponse>('/api/fines/pay-batch', payload);
     return data;
   },
 

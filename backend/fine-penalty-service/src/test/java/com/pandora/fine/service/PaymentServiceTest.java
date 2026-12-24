@@ -1,9 +1,12 @@
 package com.pandora.fine.service;
 
+import com.pandora.fine.dto.request.PayBatchFinesRequest;
 import com.pandora.fine.dto.request.PayFineRequest;
+import com.pandora.fine.dto.response.PayBatchFinesResponse;
 import com.pandora.fine.dto.response.PayFineResponse;
 import com.pandora.fine.entity.Fine;
 import com.pandora.fine.entity.PaymentTransaction;
+import com.pandora.fine.entity.PaymentTransactionItem;
 import com.pandora.fine.enums.FineStatus;
 import com.pandora.fine.enums.PaymentMethod;
 import com.pandora.fine.exception.ApiException;
@@ -12,6 +15,7 @@ import com.pandora.fine.exception.CardNotFoundException;
 import com.pandora.fine.exception.DownstreamServiceException;
 import com.pandora.fine.integration.gateway.FineIntegrationGateway;
 import com.pandora.fine.repository.FineRepository;
+import com.pandora.fine.repository.PaymentTransactionItemRepository;
 import com.pandora.fine.repository.PaymentTransactionRepository;
 import com.pandora.fine.security.RoleName;
 import com.pandora.fine.security.UserPrincipal;
@@ -45,6 +49,8 @@ class PaymentServiceTest {
     @Mock
     private PaymentTransactionRepository paymentTransactionRepository;
     @Mock
+    private PaymentTransactionItemRepository paymentTransactionItemRepository;
+    @Mock
     private FineIntegrationGateway integrationGateway;
 
     private PaymentService paymentService;
@@ -52,7 +58,12 @@ class PaymentServiceTest {
 
     @BeforeEach
     void setUp() {
-        paymentService = new PaymentService(fineRepository, paymentTransactionRepository, integrationGateway);
+        paymentService = new PaymentService(
+                fineRepository,
+                paymentTransactionRepository,
+                paymentTransactionItemRepository,
+                integrationGateway
+        );
         UserPrincipal librarian = new UserPrincipal(1L, "librarian", RoleName.LIBRARIAN, null);
         librarianAuth = new UsernamePasswordAuthenticationToken(
                 librarian, null, List.of(new SimpleGrantedAuthority("ROLE_LIBRARIAN")));
@@ -229,5 +240,122 @@ class PaymentServiceTest {
         assertThat(response.fineStatus()).isEqualTo(FineStatus.PAID);
         assertThat(response.cardUnlocked()).isFalse();
         assertThat(response.unlockNote()).isEqualTo("CARD_NOT_FOUND");
+    }
+
+    @Test
+    void payBatchFinesShouldCollectMultipleFinesUnderSingleVietQrReferenceAndUnlockCard() {
+        Fine fine1 = sampleUnpaidFine();
+        Fine fine2 = Fine.builder()
+                .id(2L)
+                .loanId(8L)
+                .patronId(5L)
+                .cardNumber("PDR-2026-0004")
+                .patronName("Pham Duc Huy")
+                .patronEmail("reader4@pandora.local")
+                .bookTitle("Clean Architecture")
+                .copyBarcode("BC-0011")
+                .dueDate(LocalDate.now().minusDays(6))
+                .returnedDate(LocalDate.now())
+                .daysLate(6)
+                .dailyRate(5000L)
+                .amount(30_000L)
+                .status(FineStatus.UNPAID)
+                .build();
+
+        when(fineRepository.findAllById(any())).thenReturn(List.of(fine1, fine2));
+        when(paymentTransactionRepository.findByReferenceCode("FT2635812345")).thenReturn(Optional.empty());
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(25L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(0L);
+
+        PayBatchFinesResponse res = paymentService.payBatchFines(
+                new PayBatchFinesRequest(List.of(1L, 2L), PaymentMethod.VIETQR, "FT2635812345"),
+                librarianAuth
+        );
+
+        assertThat(res.transactionId()).isEqualTo(25L);
+        assertThat(res.fineIds()).containsExactly(1L, 2L);
+        assertThat(res.totalAmountPaid()).isEqualTo(75_000L);
+        assertThat(res.paidCount()).isEqualTo(2);
+        assertThat(res.referenceCode()).isEqualTo("FT2635812345");
+        assertThat(res.cardUnlocked()).isTrue();
+        assertThat(fine1.getStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(fine2.getStatus()).isEqualTo(FineStatus.PAID);
+        verify(paymentTransactionRepository).save(any(PaymentTransaction.class));
+        verify(paymentTransactionItemRepository).saveAll(any());
+        verify(integrationGateway).unlockCard("PDR-2026-0004");
+        verify(integrationGateway).sendNotificationBestEffort(any());
+    }
+
+    @Test
+    void payBatchFinesShouldRejectAtomicallyWhenAnyFineIsUnreturned() {
+        Fine fine1 = sampleUnpaidFine();
+        Fine unreturnedFine2 = sampleUnpaidFine();
+        unreturnedFine2.setId(2L);
+        unreturnedFine2.setReturnedDate(null);
+
+        when(fineRepository.findAllById(any())).thenReturn(List.of(fine1, unreturnedFine2));
+
+        assertThatThrownBy(() -> paymentService.payBatchFines(
+                new PayBatchFinesRequest(List.of(1L, 2L), PaymentMethod.VIETQR, "FT2635812345"),
+                librarianAuth
+        ))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo("LOAN_NOT_RETURNED");
+
+        assertThat(fine1.getStatus()).isEqualTo(FineStatus.UNPAID);
+        verify(fineRepository, never()).saveAll(any());
+        verify(paymentTransactionRepository, never()).save(any());
+        verify(paymentTransactionItemRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void payBatchFinesShouldRejectMixedPatronFines() {
+        Fine fine1 = sampleUnpaidFine();
+        Fine otherPatronFine = sampleUnpaidFine();
+        otherPatronFine.setId(2L);
+        otherPatronFine.setPatronId(99L);
+
+        when(fineRepository.findAllById(any())).thenReturn(List.of(fine1, otherPatronFine));
+
+        assertThatThrownBy(() -> paymentService.payBatchFines(
+                new PayBatchFinesRequest(List.of(1L, 2L), PaymentMethod.VIETQR, "FT-MIXED"),
+                librarianAuth
+        ))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(apiEx.getErrorCode()).isEqualTo("MIXED_PATRON_FINES");
+                });
+
+        verify(paymentTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    void payBatchFinesShouldRejectDuplicateReferenceCodeBeforeAnyMutation() {
+        Fine fine1 = sampleUnpaidFine();
+        when(fineRepository.findAllById(any())).thenReturn(List.of(fine1));
+        when(paymentTransactionRepository.findByReferenceCode("FT-DUP"))
+                .thenReturn(Optional.of(PaymentTransaction.builder().id(99L).referenceCode("FT-DUP").build()));
+
+        assertThatThrownBy(() -> paymentService.payBatchFines(
+                new PayBatchFinesRequest(List.of(1L), PaymentMethod.VIETQR, "FT-DUP"),
+                librarianAuth
+        ))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getErrorCode()).isEqualTo("DUPLICATE_PAYMENT_REFERENCE");
+                });
+
+        assertThat(fine1.getStatus()).isEqualTo(FineStatus.UNPAID);
+        verify(fineRepository, never()).saveAll(any());
+        verify(paymentTransactionRepository, never()).save(any());
     }
 }

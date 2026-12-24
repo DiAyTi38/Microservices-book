@@ -29,6 +29,8 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
     'Bắt buộc quét trả sách (Check-in) tại Quầy Lưu Hành trước khi thu tiền phạt để chốt số tiền cuối cùng.',
   FINE_ALREADY_SETTLED: 'Khoản phạt này đã được thanh toán hoặc miễn phạt trước đó.',
   FINE_NOT_FOUND: 'Không tìm thấy khoản phạt này.',
+  DUPLICATE_PAYMENT_REFERENCE: 'Mã giao dịch tham chiếu này đã tồn tại trong sổ thu ngân.',
+  MIXED_PATRON_FINES: 'Chỉ có thể thanh toán gộp các khoản phạt của cùng một bạn đọc.',
   BOOK_HAS_ACTIVE_COPIES: 'Không thể xóa đầu sách khi vẫn còn bản sao đang mượn hoặc đang giữ.',
   ISBN_ALREADY_EXISTS: 'Mã ISBN này đã tồn tại trong danh mục.',
   BARCODE_ALREADY_EXISTS: 'Mã vạch bản sao này đã tồn tại.',

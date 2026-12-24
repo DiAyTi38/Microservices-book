@@ -41,6 +41,12 @@ export interface PayFineRequest {
   referenceCode?: string;
 }
 
+export interface PayBatchFinesRequest {
+  fineIds: number[];
+  paymentMethod: PaymentMethod;
+  referenceCode?: string;
+}
+
 export interface PayFineResponse {
   transactionId: number;
   fineId: number;
@@ -53,6 +59,23 @@ export interface PayFineResponse {
   cashierUsername: string;
   paidAt: string;
   fineStatus: FineStatus;
+  remainingUnpaidCount: number;
+  cardUnlocked: boolean;
+  unlockNote: string | null;
+}
+
+export interface PayBatchFinesResponse {
+  transactionId: number;
+  fineIds: number[];
+  loanIds: number[];
+  patronId: number;
+  cardNumber: string;
+  totalAmountPaid: number;
+  paidCount: number;
+  paymentMethod: PaymentMethod;
+  referenceCode: string;
+  cashierUsername: string;
+  paidAt: string;
   remainingUnpaidCount: number;
   cardUnlocked: boolean;
   unlockNote: string | null;
