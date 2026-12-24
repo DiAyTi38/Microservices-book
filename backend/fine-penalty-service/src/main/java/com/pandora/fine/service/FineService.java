@@ -3,6 +3,7 @@ package com.pandora.fine.service;
 import com.pandora.fine.common.PagedResponse;
 import com.pandora.fine.common.TimeConstants;
 import com.pandora.fine.dto.request.CalculateFineRequest;
+import com.pandora.fine.dto.request.SettleLostRequest;
 import com.pandora.fine.dto.request.SettleReturnRequest;
 import com.pandora.fine.dto.request.WaiveFineRequest;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
@@ -15,6 +16,7 @@ import com.pandora.fine.dto.response.UnpaidSummaryResponse;
 import com.pandora.fine.dto.response.WaiveFineResponse;
 import com.pandora.fine.entity.Fine;
 import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.enums.FineType;
 import com.pandora.fine.exception.ApiException;
 import com.pandora.fine.exception.CardExpiredException;
 import com.pandora.fine.exception.CardNotFoundException;
@@ -140,7 +142,9 @@ public class FineService {
                 .returnedDate(request.returnedDate())
                 .daysLate(calc.daysLate())
                 .dailyRate(calc.dailyRate())
+                .replacementFee(0L)
                 .amount(calc.amount())
+                .fineType(FineType.OVERDUE)
                 .status(FineStatus.UNPAID)
                 .lastCalculatedAt(now)
                 .build();
@@ -153,6 +157,103 @@ public class FineService {
                 log.warn("Failed to lock card {} during settle-return for loan {}: {}",
                         saved.getCardNumber(), saved.getLoanId(), ex.getMessage());
             }
+        }
+
+        return new SettleReturnResponse(
+                saved.getId(),
+                saved.getLoanId(),
+                saved.getDaysLate(),
+                saved.getAmount(),
+                saved.getStatus().name()
+        );
+    }
+
+    /**
+     * Synchronous settlement called by borrowing-reservation-service (S3) when a book is reported LOST.
+     * Freezes overdue fine + book replacement fee and sets returnedDate = lostDate so cashier can pay or waive.
+     */
+    @Transactional
+    public SettleReturnResponse settleLost(SettleLostRequest request) {
+        FineCalculator.CalculationResult calc = fineCalculator.calculate(request.dueDate(), request.lostDate());
+        long replacementFee = Math.max(0L, request.replacementFee() != null ? request.replacementFee() : 0L);
+        long totalAmount = calc.amount() + replacementFee;
+
+        Fine existing = fineRepository.findByLoanId(request.loanId()).orElse(null);
+
+        if (totalAmount == 0L) {
+            if (existing != null) {
+                if (existing.getReturnedDate() == null) {
+                    existing.setReturnedDate(request.lostDate());
+                    fineRepository.save(existing);
+                }
+                return new SettleReturnResponse(
+                        existing.getId(),
+                        existing.getLoanId(),
+                        existing.getDaysLate(),
+                        existing.getAmount(),
+                        existing.getStatus().name()
+                );
+            }
+            return new SettleReturnResponse(null, request.loanId(), calc.daysLate(), 0L, "NO_FINE");
+        }
+
+        OffsetDateTime now = TimeConstants.now();
+        Fine saved;
+        if (existing != null) {
+            if (existing.getStatus() != FineStatus.UNPAID) {
+                if (existing.getReturnedDate() == null) {
+                    existing.setReturnedDate(request.lostDate());
+                    fineRepository.save(existing);
+                }
+                return new SettleReturnResponse(
+                        existing.getId(),
+                        existing.getLoanId(),
+                        existing.getDaysLate(),
+                        existing.getAmount(),
+                        existing.getStatus().name()
+                );
+            }
+
+            existing.setReturnedDate(request.lostDate());
+            existing.setDaysLate(calc.daysLate());
+            existing.setDailyRate(calc.dailyRate());
+            existing.setReplacementFee(replacementFee);
+            existing.setAmount(totalAmount);
+            existing.setFineType(FineType.LOST_BOOK);
+            existing.setLastCalculatedAt(now);
+            existing.setCardNumber(request.cardNumber());
+            existing.setPatronName(request.patronName());
+            existing.setPatronEmail(request.patronEmail());
+            existing.setBookTitle(request.bookTitle());
+            existing.setCopyBarcode(request.copyBarcode());
+            saved = fineRepository.save(existing);
+        } else {
+            Fine newFine = Fine.builder()
+                    .loanId(request.loanId())
+                    .patronId(request.patronId())
+                    .cardNumber(request.cardNumber())
+                    .patronName(request.patronName())
+                    .patronEmail(request.patronEmail())
+                    .bookTitle(request.bookTitle())
+                    .copyBarcode(request.copyBarcode())
+                    .dueDate(request.dueDate())
+                    .returnedDate(request.lostDate())
+                    .daysLate(calc.daysLate())
+                    .dailyRate(calc.dailyRate())
+                    .replacementFee(replacementFee)
+                    .amount(totalAmount)
+                    .fineType(FineType.LOST_BOOK)
+                    .status(FineStatus.UNPAID)
+                    .lastCalculatedAt(now)
+                    .build();
+            saved = fineRepository.save(newFine);
+        }
+
+        try {
+            integrationGateway.lockCardForLostBook(saved.getCardNumber());
+        } catch (Exception ex) {
+            log.warn("Failed to lock card {} during settle-lost for loan {}: {}",
+                    saved.getCardNumber(), saved.getLoanId(), ex.getMessage());
         }
 
         return new SettleReturnResponse(

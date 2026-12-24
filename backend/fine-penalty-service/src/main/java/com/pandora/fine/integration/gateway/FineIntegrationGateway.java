@@ -12,6 +12,10 @@ public interface FineIntegrationGateway {
 
     CardResponse lockCardForOverdue(String cardNumber);
 
+    default CardResponse lockCardForLostBook(String cardNumber) {
+        return lockCardForOverdue(cardNumber);
+    }
+
     CardResponse unlockCard(String cardNumber);
 
     void sendNotificationBestEffort(NotificationSendRequest request);

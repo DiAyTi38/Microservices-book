@@ -22,6 +22,9 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   MAX_RENEWALS_REACHED: 'Phiếu mượn này đã đạt giới hạn tối đa 2 lần gia hạn.',
   LOAN_OVERDUE_CANNOT_RENEW: 'Sách đã quá hạn không thể gia hạn online, vui lòng trả sách tại quầy.',
   LOAN_NOT_FOUND: 'Không tìm thấy phiếu mượn đang hoạt động cho bản sao này.',
+  LOAN_ALREADY_LOST: 'Phiếu mượn này đã được báo mất trước đó.',
+  LOAN_NOT_ACTIVE: 'Chỉ có thể thao tác trên phiếu mượn đang hoạt động.',
+  LOST_REPORT_FAILED: 'Không thể hoàn tất báo mất sách; trạng thái bản sao đã được hoàn tác.',
   LOAN_NOT_RETURNED:
     'Bắt buộc quét trả sách (Check-in) tại Quầy Lưu Hành trước khi thu tiền phạt để chốt số tiền cuối cùng.',
   FINE_ALREADY_SETTLED: 'Khoản phạt này đã được thanh toán hoặc miễn phạt trước đó.',

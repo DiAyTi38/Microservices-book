@@ -83,7 +83,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/circulation/checkout", "/api/circulation/checkin")
+                        .requestMatchers(HttpMethod.POST, "/api/circulation/checkout", "/api/circulation/checkin", "/api/circulation/*/lost")
                         .hasAnyRole("LIBRARIAN", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/loans/*/renew")
                         .hasAnyRole("READER", "LIBRARIAN", "ADMIN")

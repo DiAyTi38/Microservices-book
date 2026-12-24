@@ -7,6 +7,7 @@ import com.pandora.borrowing.client.NotificationClient;
 import com.pandora.borrowing.client.dto.CardValidationResponse;
 import com.pandora.borrowing.client.dto.CopyDetailResponse;
 import com.pandora.borrowing.client.dto.SendNotificationRequest;
+import com.pandora.borrowing.client.dto.SettleLostRequest;
 import com.pandora.borrowing.client.dto.SettleReturnRequest;
 import com.pandora.borrowing.client.dto.SettleReturnResponse;
 import com.pandora.borrowing.client.dto.UnpaidFineSummaryResponse;
@@ -195,6 +196,35 @@ public class DownstreamGateway {
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "FINE_SERVICE_UNAVAILABLE",
                     "Fine service is currently unreachable; please retry check-in"
+            );
+        }
+    }
+
+    public SettleReturnResponse settleLost(SettleLostRequest request) {
+        try {
+            SettleReturnResponse response = fineClient.settleLost(request);
+            if (response == null) {
+                throw new BusinessException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "FINE_SERVICE_UNAVAILABLE",
+                        "Fine service returned an empty settle-lost response"
+                );
+            }
+            return response;
+        } catch (DownstreamServiceException ex) {
+            log.error("Fine service error settling lost book for loan {}: HTTP {} - {}",
+                    request.loanId(), ex.getHttpStatus(), ex.getMessage());
+            throw new BusinessException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FINE_SERVICE_UNAVAILABLE",
+                    "Unable to settle lost-book fine with fine-penalty-service"
+            );
+        } catch (FeignException ex) {
+            log.error("Fine service unreachable settling lost book for loan {}: {}", request.loanId(), ex.getMessage());
+            throw new BusinessException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FINE_SERVICE_UNAVAILABLE",
+                    "Fine service is currently unreachable; please retry reporting lost book"
             );
         }
     }

@@ -6,6 +6,7 @@ import {
   BookOpen,
   ExternalLink,
   LogOut,
+  Repeat2,
   Users,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -22,6 +23,24 @@ const NAV_ITEMS = [
 export function LibrarianShell() {
   const { session, logout } = useAuth();
   const navigate = useNavigate();
+
+  function handleSwitchToReaderPortal() {
+    logout({
+      reason: session
+        ? `Đã tự động đăng xuất tài khoản ${session.username} khi chuyển sang Cổng Bạn Đọc.`
+        : 'Đã đăng xuất khỏi Quầy Thủ Thư.',
+    });
+    navigate('/');
+  }
+
+  function handleSwitchAccount() {
+    logout({
+      reason: session
+        ? `Đã đăng xuất tài khoản ${session.username}. Chọn tài khoản khác để đăng nhập.`
+        : 'Đã đăng xuất khỏi hệ thống.',
+    });
+    navigate('/login');
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
@@ -58,12 +77,14 @@ export function LibrarianShell() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            <Link
-              to="/"
-              className="hidden items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold text-blue-100 transition hover:bg-white/20 hover:text-white xl:inline-flex"
+            <button
+              type="button"
+              onClick={handleSwitchToReaderPortal}
+              title="Chuyển sang Cổng Bạn Đọc (tự động đăng xuất tài khoản Thủ thư)"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold text-blue-100 transition hover:bg-white/20 hover:text-white"
             >
               Cổng Bạn Đọc
-            </Link>
+            </button>
             <a
               href={MAILPIT_URL}
               target="_blank"
@@ -75,7 +96,7 @@ export function LibrarianShell() {
               <ExternalLink className="h-3 w-3" />
             </a>
 
-            <div className="flex items-center gap-2.5 border-l border-white/20 pl-3">
+            <div className="flex items-center gap-2 border-l border-white/20 pl-3">
               <div className="hidden text-right sm:block">
                 <p className="text-xs font-bold leading-tight text-white">
                   {session?.fullName || 'Thủ thư trực quầy'}
@@ -87,6 +108,14 @@ export function LibrarianShell() {
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-xs font-bold text-white ring-1 ring-white/30">
                 {getInitials(session?.fullName)}
               </div>
+              <button
+                type="button"
+                onClick={handleSwitchAccount}
+                title="Đăng xuất và chuyển sang tài khoản khác"
+                className="rounded-lg p-2 text-blue-100 transition hover:bg-white/15 hover:text-white"
+              >
+                <Repeat2 className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => {

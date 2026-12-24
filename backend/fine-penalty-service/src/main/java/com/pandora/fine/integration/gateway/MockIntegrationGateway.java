@@ -67,6 +67,17 @@ public class MockIntegrationGateway implements FineIntegrationGateway {
     }
 
     @Override
+    public CardResponse lockCardForLostBook(String cardNumber) {
+        String current = cardStatuses.getOrDefault(cardNumber, "ACTIVE");
+        if (!"EXPIRED".equals(current)) {
+            cardStatuses.put(cardNumber, "LOCKED");
+        }
+        log.info("[MOCK-GATEWAY] Locked card {} for lost book (status={})", cardNumber, cardStatuses.get(cardNumber));
+        return new CardResponse(null, cardNumber, null, cardStatuses.get(cardNumber),
+                TimeConstants.today().minusYears(1), TimeConstants.today().plusYears(1), "LOST_BOOK_FINE");
+    }
+
+    @Override
     public CardResponse unlockCard(String cardNumber) {
         if ("EXPIRED".equals(cardStatuses.get(cardNumber))) {
             throw new CardExpiredException("Mock card " + cardNumber + " is EXPIRED and cannot be activated");

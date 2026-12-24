@@ -15,9 +15,11 @@ public final class BorrowingConstants {
     public static final long MAX_FINE_DAYS = 90L;
     public static final long MAX_FINE_CAP = MAX_FINE_DAYS * DAILY_FINE_RATE;
     public static final int DUE_SOON_REMINDER_DAYS = 2;
+    public static final long DEFAULT_LOST_BOOK_REPLACEMENT_FEE = 150_000L;
 
     public static final String COPY_STATUS_AVAILABLE = "AVAILABLE";
     public static final String COPY_STATUS_BORROWED = "BORROWED";
+    public static final String COPY_STATUS_LOST = "LOST";
 
     public static final String NOTIF_TYPE_LOAN_CHECKOUT = "LOAN_CHECKOUT";
     public static final String NOTIF_TYPE_LOAN_RENEWED = "LOAN_RENEWED";

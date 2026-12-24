@@ -1,4 +1,5 @@
 export type FineStatus = 'UNPAID' | 'PAID' | 'WAIVED';
+export type FineType = 'OVERDUE' | 'LOST_BOOK';
 export type PaymentMethod = 'CASH' | 'VIETQR';
 export type FineJobStatus = 'SUCCESS' | 'PARTIAL_SUCCESS' | 'FAILED';
 export type FineJobTriggerType = 'SCHEDULED' | 'MANUAL';
@@ -16,7 +17,9 @@ export interface FineResponse {
   returnedDate: string | null;
   daysLate: number;
   dailyRate: number;
+  replacementFee?: number;
   amount: number;
+  fineType?: FineType;
   status: FineStatus;
   lastCalculatedAt: string | null;
   createdAt: string;

@@ -1,5 +1,6 @@
 package com.pandora.borrowing.client;
 
+import com.pandora.borrowing.client.dto.SettleLostRequest;
 import com.pandora.borrowing.client.dto.SettleReturnRequest;
 import com.pandora.borrowing.client.dto.SettleReturnResponse;
 import com.pandora.borrowing.client.dto.UnpaidFineSummaryResponse;
@@ -22,4 +23,7 @@ public interface FineClient {
 
     @PostMapping("/api/fines/settle-return")
     SettleReturnResponse settleReturn(@RequestBody SettleReturnRequest request);
+
+    @PostMapping("/api/fines/settle-lost")
+    SettleReturnResponse settleLost(@RequestBody SettleLostRequest request);
 }

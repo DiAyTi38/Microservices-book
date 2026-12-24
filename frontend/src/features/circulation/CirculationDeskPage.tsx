@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUpFromLine,
   Barcode,
+  BookX,
   CheckCircle2,
   CreditCard,
   RotateCcw,
@@ -20,15 +21,17 @@ import { catalogApi } from '@/api/catalog.api';
 import { fineApi } from '@/api/fine.api';
 import { identityApi } from '@/api/identity.api';
 import { Badge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
 import { Pagination } from '@/components/ui/Pagination';
 import { EmptyState, ErrorAlert, LoadingRows } from '@/components/ui/States';
 import { extractApiError } from '@/lib/error-mapper';
 import { cn, formatDate, formatVnd, getInitials } from '@/lib/formatters';
 import { queryKeys } from '@/lib/query-keys';
-import type { CheckinResponse, LoanResponse } from '@/types/borrowing';
+import type { CheckinResponse, LoanResponse, ReportLostResponse } from '@/types/borrowing';
 import type { CopyDetailResponse } from '@/types/catalog';
 
 const QUICK_TEST_CARDS = ['PDR-2026-0001', 'PDR-2026-0002', 'PDR-2026-0003', 'PDR-2026-0004'];
+const LOST_FEE_PRESETS = [100_000, 150_000, 200_000, 300_000];
 
 export function CirculationDeskPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -44,6 +47,9 @@ export function CirculationDeskPage() {
   const [scanError, setScanError] = useState<string | null>(null);
 
   const [lastCheckin, setLastCheckin] = useState<CheckinResponse | null>(null);
+  const [lastLostReport, setLastLostReport] = useState<ReportLostResponse | null>(null);
+  const [lostTarget, setLostTarget] = useState<LoanResponse | null>(null);
+  const [replacementFeeInput, setReplacementFeeInput] = useState('150000');
   const [tableTab, setTableTab] = useState<'ACTIVE_LOANS' | 'AVAILABLE_COPIES'>('ACTIVE_LOANS');
   const [loansPage, setLoansPage] = useState(0);
   const [copiesPage, setCopiesPage] = useState(0);
@@ -157,6 +163,7 @@ export function CirculationDeskPage() {
       setScannedCopyLoan(null);
       setBarcodeInput('');
       setLastCheckin(null);
+      setLastLostReport(null);
       refreshAllAfterCirculation();
     },
     onError: (err) => toast.error(extractApiError(err).message),
@@ -165,6 +172,7 @@ export function CirculationDeskPage() {
   const checkinMutation = useMutation({
     mutationFn: (copyBarcode: string) => borrowingApi.checkin({ copyBarcode }),
     onSuccess: (res) => {
+      setLastLostReport(null);
       setLastCheckin(res);
       if (res.fineIncurred && res.fineSettlement && res.fineSettlement.amount > 0) {
         toast.warning(
@@ -184,6 +192,44 @@ export function CirculationDeskPage() {
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
+
+  const reportLostMutation = useMutation({
+    mutationFn: ({ loanId, replacementFee }: { loanId: number; replacementFee: number }) =>
+      borrowingApi.reportLost(loanId, { replacementFee }),
+    onSuccess: (res) => {
+      setLastCheckin(null);
+      setLastLostReport(res);
+      setLostTarget(null);
+      setScannedCopy(null);
+      setScannedCopyLoan(null);
+      setBarcodeInput('');
+      if (res.totalFineAmount > 0) {
+        toast.warning(
+          `Đã báo mất "${res.loan.bookTitle}" (${res.loan.copyBarcode}). Tổng chốt phạt ${formatVnd(res.totalFineAmount)} — Chuyển sang Quầy Thu Ngân để thu tiền!`,
+        );
+      } else {
+        toast.success(`Đã ghi nhận mất sách "${res.loan.bookTitle}" (${res.loan.copyBarcode}).`);
+      }
+      refreshAllAfterCirculation();
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  function openLostModal(loan: LoanResponse) {
+    setLostTarget(loan);
+    setReplacementFeeInput('150000');
+  }
+
+  function handleConfirmLost(e: FormEvent) {
+    e.preventDefault();
+    if (!lostTarget) return;
+    const numericFee = Number(replacementFeeInput.replace(/[^\d]/g, ''));
+    if (!Number.isFinite(numericFee) || numericFee < 0) {
+      toast.error('Phí đền sách phải là số lớn hơn hoặc bằng 0.');
+      return;
+    }
+    reportLostMutation.mutate({ loanId: lostTarget.id, replacementFee: numericFee });
+  }
 
   function handleValidateCard(e: FormEvent) {
     e.preventDefault();
@@ -275,6 +321,46 @@ export function CirculationDeskPage() {
             <button
               type="button"
               onClick={() => setLastCheckin(null)}
+              className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-black/5"
+            >
+              Ẩn
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Banner kết quả Báo mất sách */}
+      {lastLostReport && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-rose-950 shadow-sm">
+          <div className="flex items-start gap-3">
+            <BookX className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+            <div>
+              <p className="text-sm font-bold">
+                Đã báo mất sách: {lastLostReport.loan.bookTitle} ({lastLostReport.loan.copyBarcode}) — Bạn
+                đọc: {lastLostReport.loan.patronName}
+              </p>
+              <p className="mt-0.5 text-xs">
+                Bản sao đã chuyển sang trạng thái <strong>LOST</strong> và phiếu mượn đã đóng. Tổng phạt
+                chốt thu: <strong>{formatVnd(lastLostReport.totalFineAmount)}</strong> (Phạt trễ hạn:{' '}
+                {formatVnd(lastLostReport.overdueFineAmount)} + Phí đền sách:{' '}
+                {formatVnd(lastLostReport.replacementFee)}).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {lastLostReport.totalFineAmount > 0 && (
+              <Link
+                to={`/admin/patrons?focusPatronId=${lastLostReport.loan.patronId}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-800"
+              >
+                Thu phạt & Mở khóa thẻ
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => setLastLostReport(null)}
               className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-black/5"
             >
               Ẩn
@@ -539,15 +625,28 @@ export function CirculationDeskPage() {
                     )}
 
                     {scannedCopy.status === 'BORROWED' && (
-                      <button
-                        type="button"
-                        disabled={checkinMutation.isPending}
-                        onClick={() => checkinMutation.mutate(scannedCopy.barcode)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-800 disabled:opacity-50"
-                      >
-                        <ArrowDownToLine className="h-4 w-4" />
-                        {checkinMutation.isPending ? 'Đang nhận trả...' : 'Nhận trả sách (Check-in)'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={checkinMutation.isPending}
+                          onClick={() => checkinMutation.mutate(scannedCopy.barcode)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-800 disabled:opacity-50"
+                        >
+                          <ArrowDownToLine className="h-4 w-4" />
+                          {checkinMutation.isPending ? 'Đang nhận trả...' : 'Nhận trả sách (Check-in)'}
+                        </button>
+                        {scannedCopyLoan && (
+                          <button
+                            type="button"
+                            disabled={reportLostMutation.isPending}
+                            onClick={() => openLostModal(scannedCopyLoan)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                          >
+                            <BookX className="h-4 w-4" />
+                            Báo mất
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -657,14 +756,24 @@ export function CirculationDeskPage() {
                               <Badge variant={stateMeta.variant}>{stateMeta.label}</Badge>
                             </td>
                             <td className="py-3 pl-3 text-right">
-                              <button
-                                type="button"
-                                disabled={checkinMutation.isPending}
-                                onClick={() => checkinMutation.mutate(loan.copyBarcode)}
-                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-2xs transition hover:border-blue-600 hover:bg-blue-600 hover:text-white disabled:opacity-50"
-                              >
-                                Check-in
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={checkinMutation.isPending}
+                                  onClick={() => checkinMutation.mutate(loan.copyBarcode)}
+                                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-2xs transition hover:border-blue-600 hover:bg-blue-600 hover:text-white disabled:opacity-50"
+                                >
+                                  Check-in
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reportLostMutation.isPending}
+                                  onClick={() => openLostModal(loan)}
+                                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                                >
+                                  Báo mất
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -755,6 +864,108 @@ export function CirculationDeskPage() {
           </div>
         </section>
       </div>
+      {/* Modal xác nhận Báo mất sách & nhập phí đền sách */}
+      <Modal
+        open={Boolean(lostTarget)}
+        onClose={() => setLostTarget(null)}
+        title="Báo mất sách & Chốt phí bồi thường"
+        subtitle="Chuyển bản sao sang LOST, đóng phiếu mượn và chốt khoản phạt để thu tiền/mở khóa thẻ"
+        size="md"
+      >
+        {lostTarget && (
+          <form onSubmit={handleConfirmLost} className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+              <p className="text-sm font-bold text-slate-900">{lostTarget.bookTitle}</p>
+              <p className="mt-1">
+                Mã bản sao: <span className="font-mono font-bold">{lostTarget.copyBarcode}</span> · Phiếu
+                mượn #{lostTarget.id}
+              </p>
+              <p className="mt-0.5">
+                Bạn đọc: <strong>{lostTarget.patronName}</strong> ({lostTarget.cardNumber}) · Hạn trả:{' '}
+                {formatDate(lostTarget.dueDate)}
+                {lostTarget.daysLate > 0 ? ` (trễ ${lostTarget.daysLate} ngày)` : ' (trong hạn)'}
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Phí đền sách (VNĐ) *
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                value={replacementFeeInput}
+                onChange={(e) => setReplacementFeeInput(e.target.value.replace(/[^\d]/g, ''))}
+                placeholder="150000"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 tabular-nums focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15 focus:outline-none"
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {LOST_FEE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setReplacementFeeInput(String(preset))}
+                    className={cn(
+                      'rounded-lg border px-2.5 py-1 text-[11px] font-bold transition tabular-nums',
+                      Number(replacementFeeInput) === preset
+                        ? 'border-rose-500 bg-rose-50 text-rose-700'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100',
+                    )}
+                  >
+                    {formatVnd(preset)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs">
+              <div className="flex justify-between text-slate-700">
+                <span>Phạt trễ hạn tích lũy:</span>
+                <strong className="tabular-nums">{formatVnd(lostTarget.estimatedFineAmount)}</strong>
+              </div>
+              <div className="flex justify-between text-slate-700">
+                <span>Phí đền sách:</span>
+                <strong className="tabular-nums">
+                  {formatVnd(Number(replacementFeeInput.replace(/[^\d]/g, '')) || 0)}
+                </strong>
+              </div>
+              <div className="flex justify-between border-t border-rose-200 pt-2 text-sm font-extrabold text-rose-800">
+                <span>Tổng phạt chốt thu:</span>
+                <span className="tabular-nums">
+                  {formatVnd(
+                    lostTarget.estimatedFineAmount +
+                      (Number(replacementFeeInput.replace(/[^\d]/g, '')) || 0),
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              Sau khi xác nhận, job quét quá hạn hằng đêm sẽ ngừng cộng phạt cho phiếu này, và thủ thư
+              có thể thu phạt hoặc miễn phạt ngay tại Quầy Thu Ngân để tự động mở khóa thẻ.
+            </p>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setLostTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={reportLostMutation.isPending}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700 disabled:opacity-50"
+              >
+                <BookX className="h-3.5 w-3.5" />
+                {reportLostMutation.isPending ? 'Đang xử lý...' : 'Xác nhận báo mất'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

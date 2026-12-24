@@ -8,6 +8,10 @@ public record CardStatusUpdateRequest(
         return new CardStatusUpdateRequest("LOCKED", "OVERDUE_FINE");
     }
 
+    public static CardStatusUpdateRequest lockForLostBook() {
+        return new CardStatusUpdateRequest("LOCKED", "LOST_BOOK_FINE");
+    }
+
     public static CardStatusUpdateRequest activate() {
         return new CardStatusUpdateRequest("ACTIVE", null);
     }

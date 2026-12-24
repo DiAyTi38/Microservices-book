@@ -1,6 +1,7 @@
 package com.pandora.fine.service;
 
 import com.pandora.fine.config.FineProperties;
+import com.pandora.fine.dto.request.SettleLostRequest;
 import com.pandora.fine.dto.request.SettleReturnRequest;
 import com.pandora.fine.dto.request.WaiveFineRequest;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
@@ -8,6 +9,7 @@ import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
 import com.pandora.fine.entity.Fine;
 import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.enums.FineType;
 import com.pandora.fine.exception.ApiException;
 import com.pandora.fine.integration.gateway.FineIntegrationGateway;
 import com.pandora.fine.repository.FineRepository;
@@ -213,5 +215,60 @@ class FineServiceTest {
         int updated = fineService.syncUnpaidPatronSnapshot(5L, " Pham Duc Huy ", " Reader4@Gmail.com ");
 
         assertThat(updated).isEqualTo(1);
+    }
+
+    @Test
+    void settleLostShouldUpdateExistingOverdueFineWithReplacementFeeAndFreezeReturnedDate() {
+        LocalDate dueDate = LocalDate.of(2026, 12, 1);
+        LocalDate lostDate = LocalDate.of(2026, 12, 10);
+        Fine existingOverdue = Fine.builder()
+                .id(1L).loanId(4L).patronId(5L).cardNumber("PDR-2026-0004")
+                .daysLate(8).dailyRate(5_000L).amount(40_000L)
+                .status(FineStatus.UNPAID).fineType(FineType.OVERDUE).replacementFee(0L)
+                .returnedDate(null)
+                .build();
+        when(fineRepository.findByLoanId(4L)).thenReturn(Optional.of(existingOverdue));
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SettleLostRequest req = new SettleLostRequest(
+                4L, 5L, "PDR-2026-0004", "Pham Duc Huy", "reader4@pandora.local",
+                "Designing Data-Intensive Applications", "BC-0005", dueDate, lostDate, 150_000L
+        );
+
+        SettleReturnResponse res = fineService.settleLost(req);
+
+        assertThat(res.fineId()).isEqualTo(1L);
+        assertThat(res.daysLate()).isEqualTo(9);
+        assertThat(res.amount()).isEqualTo(195_000L);
+        assertThat(res.status()).isEqualTo("UNPAID");
+        assertThat(existingOverdue.getReturnedDate()).isEqualTo(lostDate);
+        assertThat(existingOverdue.getFineType()).isEqualTo(FineType.LOST_BOOK);
+        assertThat(existingOverdue.getReplacementFee()).isEqualTo(150_000L);
+        verify(integrationGateway).lockCardForLostBook("PDR-2026-0004");
+    }
+
+    @Test
+    void settleLostOnTimeBookWithReplacementFeeShouldCreatePayableLostFine() {
+        LocalDate dueDate = LocalDate.of(2026, 12, 20);
+        LocalDate lostDate = LocalDate.of(2026, 12, 10);
+        when(fineRepository.findByLoanId(1L)).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> {
+            Fine f = inv.getArgument(0);
+            f.setId(9L);
+            return f;
+        });
+
+        SettleLostRequest req = new SettleLostRequest(
+                1L, 2L, "PDR-2026-0001", "Nguyen Minh Anh", "reader1@pandora.local",
+                "Effective Java (3rd Edition)", "BC-0001", dueDate, lostDate, 150_000L
+        );
+
+        SettleReturnResponse res = fineService.settleLost(req);
+
+        assertThat(res.fineId()).isEqualTo(9L);
+        assertThat(res.daysLate()).isZero();
+        assertThat(res.amount()).isEqualTo(150_000L);
+        assertThat(res.status()).isEqualTo("UNPAID");
+        verify(integrationGateway).lockCardForLostBook("PDR-2026-0001");
     }
 }

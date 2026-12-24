@@ -2,6 +2,7 @@ package com.pandora.fine.dto.response;
 
 import com.pandora.fine.entity.Fine;
 import com.pandora.fine.enums.FineStatus;
+import com.pandora.fine.enums.FineType;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -19,7 +20,9 @@ public record FineResponse(
         LocalDate returnedDate,
         Integer daysLate,
         Long dailyRate,
+        Long replacementFee,
         Long amount,
+        FineType fineType,
         FineStatus status,
         OffsetDateTime lastCalculatedAt,
         OffsetDateTime createdAt,
@@ -39,7 +42,9 @@ public record FineResponse(
                 fine.getReturnedDate(),
                 fine.getDaysLate(),
                 fine.getDailyRate(),
+                fine.getReplacementFee() != null ? fine.getReplacementFee() : 0L,
                 fine.getAmount(),
+                fine.getFineType() != null ? fine.getFineType() : FineType.OVERDUE,
                 fine.getStatus(),
                 fine.getLastCalculatedAt(),
                 fine.getCreatedAt(),

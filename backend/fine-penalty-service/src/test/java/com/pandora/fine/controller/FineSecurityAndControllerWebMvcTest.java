@@ -4,6 +4,7 @@ import com.pandora.fine.config.SecurityConfig;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
 import com.pandora.fine.dto.response.JobExecutionLogResponse;
 import com.pandora.fine.dto.response.PayFineResponse;
+import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
 import com.pandora.fine.enums.FineStatus;
 import com.pandora.fine.enums.JobStatus;
@@ -202,5 +203,41 @@ class FineSecurityAndControllerWebMvcTest {
                         .content("{\"patronName\":\"Pham Duc Huy\",\"patronEmail\":\"reader4@gmail.com\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.updatedFines").value(1));
+    }
+
+    @Test
+    void shouldAllowInternalSecretAndForbidReaderOnSettleLost() throws Exception {
+        String readerJwt = generateJwt(5L, "reader4", "READER", "PDR-2026-0004");
+        String payload = """
+                {
+                  "loanId": 4,
+                  "patronId": 5,
+                  "cardNumber": "PDR-2026-0004",
+                  "patronName": "Pham Duc Huy",
+                  "patronEmail": "reader4@pandora.local",
+                  "bookTitle": "Designing Data-Intensive Applications",
+                  "copyBarcode": "BC-0005",
+                  "dueDate": "2026-12-01",
+                  "lostDate": "2026-12-10",
+                  "replacementFee": 150000
+                }
+                """;
+
+        mockMvc.perform(post("/api/fines/settle-lost")
+                        .header("Authorization", "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        when(fineService.settleLost(any())).thenReturn(new SettleReturnResponse(1L, 4L, 9, 195_000L, "UNPAID"));
+
+        mockMvc.perform(post("/api/fines/settle-lost")
+                        .header(InternalApiKeyFilter.INTERNAL_SECRET_HEADER, INTERNAL_SECRET)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(195000))
+                .andExpect(jsonPath("$.status").value("UNPAID"));
     }
 }
