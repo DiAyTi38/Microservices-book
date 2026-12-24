@@ -197,6 +197,23 @@ class LoanQueryAndRenewServiceTest {
         assertThat(updated).isEqualTo(2);
     }
 
+    @Test
+    void renewRejectsWhenPatronHasAnotherLoanOverdueBeyondGracePeriod() {
+        Loan onTimeLoan = sampleLoan(1L, 2L, LocalDate.of(2026, 12, 24), 0);
+        LocalDate expectedCutoff = LocalDate.of(2026, 12, 11); // FIXED_CLOCK 2026-12-15 - 4 days
+        when(loanRepository.findById(1L)).thenReturn(Optional.of(onTimeLoan));
+        when(loanRepository.existsByPatronIdAndStatusAndDueDateLessThanEqual(2L, LoanStatus.ACTIVE, expectedCutoff))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.renewLoan(1L, reader1))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(be.getErrorCode()).isEqualTo("OVERDUE_LOAN_EXISTS");
+                });
+    }
+
     private Loan sampleLoan(Long id, Long patronId, LocalDate dueDate, int renewalCount) {
         return Loan.builder()
                 .id(id)
