@@ -203,4 +203,15 @@ class FineServiceTest {
                     assertThat(apiEx.getErrorCode()).isEqualTo("LOAN_NOT_RETURNED");
                 });
     }
+
+    @Test
+    void syncUnpaidPatronSnapshotShouldNormalizeAndDelegate() {
+        when(fineRepository.updatePatronSnapshotByPatronIdAndStatus(
+                5L, FineStatus.UNPAID, "Pham Duc Huy", "reader4@gmail.com"
+        )).thenReturn(1);
+
+        int updated = fineService.syncUnpaidPatronSnapshot(5L, " Pham Duc Huy ", " Reader4@Gmail.com ");
+
+        assertThat(updated).isEqualTo(1);
+    }
 }

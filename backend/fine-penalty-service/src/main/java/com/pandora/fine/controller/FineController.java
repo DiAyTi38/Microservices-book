@@ -4,6 +4,7 @@ import com.pandora.fine.common.PagedResponse;
 import com.pandora.fine.dto.request.BatchPatronSummaryRequest;
 import com.pandora.fine.dto.request.CalculateFineRequest;
 import com.pandora.fine.dto.request.SettleReturnRequest;
+import com.pandora.fine.dto.request.UpdatePatronSnapshotRequest;
 import com.pandora.fine.dto.request.WaiveFineRequest;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
 import com.pandora.fine.dto.response.CalculateFineResponse;
@@ -22,6 +23,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/fines")
@@ -109,5 +112,21 @@ public class FineController {
     @Operation(summary = "Get cashier and overdue scanner dashboard statistics")
     public DashboardStatsResponse getDashboardStats() {
         return fineService.getDashboardStats();
+    }
+
+    @PatchMapping("/patron/{patronId}/snapshot")
+    @Operation(summary = "Internal sync from S1: refresh patronName and patronEmail on unpaid fines")
+    public Map<String, Object> syncUnpaidPatronSnapshot(
+            @PathVariable Long patronId,
+            @Valid @RequestBody UpdatePatronSnapshotRequest request) {
+        int updatedFines = fineService.syncUnpaidPatronSnapshot(
+                patronId,
+                request.patronName(),
+                request.patronEmail()
+        );
+        return Map.of(
+                "patronId", patronId,
+                "updatedFines", updatedFines
+        );
     }
 }

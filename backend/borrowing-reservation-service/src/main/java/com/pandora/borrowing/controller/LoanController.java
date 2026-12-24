@@ -2,6 +2,7 @@ package com.pandora.borrowing.controller;
 
 import com.pandora.borrowing.domain.enums.LoanStatus;
 import com.pandora.borrowing.dto.common.PagedResponse;
+import com.pandora.borrowing.dto.request.UpdatePatronSnapshotRequest;
 import com.pandora.borrowing.dto.response.LoanFeedItemResponse;
 import com.pandora.borrowing.dto.response.LoanResponse;
 import com.pandora.borrowing.dto.response.PatronLoanSummaryResponse;
@@ -10,6 +11,7 @@ import com.pandora.borrowing.service.BorrowingConstants;
 import com.pandora.borrowing.service.LoanQueryAndRenewService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
@@ -20,13 +22,16 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @Validated
 @RestController
@@ -104,5 +109,22 @@ public class LoanController {
             @Min(0) int days
     ) {
         return ResponseEntity.ok(loanQueryAndRenewService.getDueSoonLoans(days));
+    }
+
+    @PatchMapping("/patron/{patronId}/snapshot")
+    @Operation(summary = "Internal sync from S1: refresh patronName and patronEmail on active loans")
+    public ResponseEntity<Map<String, Object>> syncActivePatronSnapshot(
+            @PathVariable("patronId") Long patronId,
+            @Valid @RequestBody UpdatePatronSnapshotRequest request
+    ) {
+        int updatedLoans = loanQueryAndRenewService.syncActivePatronSnapshot(
+                patronId,
+                request.patronName(),
+                request.patronEmail()
+        );
+        return ResponseEntity.ok(Map.of(
+                "patronId", patronId,
+                "updatedLoans", updatedLoans
+        ));
     }
 }

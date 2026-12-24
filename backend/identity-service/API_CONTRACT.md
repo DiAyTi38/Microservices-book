@@ -74,6 +74,7 @@
 - `GET /api/patrons?status=ACTIVE|LOCKED|EXPIRED&keyword=&page=0&size=20` — Danh sách toàn bộ bạn đọc `READER` (bao gồm cả tài khoản mới đăng ký chưa có thẻ khi không lọc `status`, tự động suy diễn `EXPIRED` theo `expiryDate`).
 - `GET /api/patrons/stats` — Thống kê tổng bạn đọc và số thẻ hiệu lực theo trạng thái (Ảnh 4).
 - `GET /api/patrons/me` — Hồ sơ & thẻ điện tử của bạn đọc đang đăng nhập (Ảnh 2).
+- `PUT /api/patrons/me` — Bạn đọc tự cập nhật hồ sơ cá nhân (`fullName`, `email`, `phone`), đồng thời đồng bộ snapshot `patronName`/`patronEmail` sang S3 & S4 (best-effort).
 - `GET /api/patrons/{id}` — Chi tiết bạn đọc theo `userId` (`LIBRARIAN`).
 
 ## 4. Định dạng lỗi chuẩn (`4xx` / `5xx`)

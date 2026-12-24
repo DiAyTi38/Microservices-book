@@ -97,6 +97,14 @@ public class LoanQueryAndRenewService {
             );
         }
 
+        // Refresh denormalized patron snapshot from live S1 validation so renewal & future notifications use latest email
+        if (card.fullName() != null && !card.fullName().isBlank()) {
+            loan.setPatronName(card.fullName().trim());
+        }
+        if (card.email() != null && !card.email().isBlank()) {
+            loan.setPatronEmail(card.email().trim().toLowerCase());
+        }
+
         loan.setDueDate(loan.getDueDate().plusDays(BorrowingConstants.RENEW_EXTENSION_DAYS));
         loan.setRenewalCount(loan.getRenewalCount() + 1);
         Loan saved;
@@ -226,6 +234,16 @@ public class LoanQueryAndRenewService {
                 .stream()
                 .map(loan -> loanStateCalculator.toFeedItem(loan, today))
                 .toList();
+    }
+
+    @Transactional
+    public int syncActivePatronSnapshot(Long patronId, String patronName, String patronEmail) {
+        return loanRepository.updatePatronSnapshotByPatronIdAndStatus(
+                patronId,
+                LoanStatus.ACTIVE,
+                patronName.trim(),
+                patronEmail.trim().toLowerCase()
+        );
     }
 
     private void assertReaderOwnsPatronId(AuthenticatedPrincipal principal, Long targetPatronId) {

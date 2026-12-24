@@ -60,6 +60,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/internal/**").hasRole("INTERNAL")
                         .requestMatchers(HttpMethod.POST, "/api/cards/issue").hasAnyRole("LIBRARIAN", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/patrons/me").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/patrons/me").authenticated()
                         .requestMatchers("/api/patrons/**").hasAnyRole("LIBRARIAN", "ADMIN")
                         .anyRequest().authenticated()
                 )

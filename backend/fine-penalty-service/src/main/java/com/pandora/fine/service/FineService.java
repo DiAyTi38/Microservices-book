@@ -293,6 +293,16 @@ public class FineService {
         );
     }
 
+    @Transactional
+    public int syncUnpaidPatronSnapshot(Long patronId, String patronName, String patronEmail) {
+        return fineRepository.updatePatronSnapshotByPatronIdAndStatus(
+                patronId,
+                FineStatus.UNPAID,
+                patronName.trim(),
+                patronEmail.trim().toLowerCase()
+        );
+    }
+
     /**
      * Mandatory IDOR protection (BACKEND_ALIGNMENT.md Section 2.3):
      * A READER can only access their own patronId.

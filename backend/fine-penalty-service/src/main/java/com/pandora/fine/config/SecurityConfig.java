@@ -76,6 +76,8 @@ public class SecurityConfig {
                         .hasAnyRole("INTERNAL", "READER", "LIBRARIAN", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/fines/settle-return", "/api/fines/calculate")
                         .hasAnyRole("INTERNAL", "LIBRARIAN", "ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/fines/patron/*/snapshot")
+                        .hasRole("INTERNAL")
                         .requestMatchers(HttpMethod.POST, "/api/fines/*/pay", "/api/fines/*/waive",
                                 "/api/fines/patrons/summary", "/api/fines/jobs/**")
                         .hasAnyRole("LIBRARIAN", "ADMIN")

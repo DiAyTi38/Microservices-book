@@ -28,6 +28,9 @@ spring:
     baseline-on-migrate: false
 
 app:
+  services:
+    borrowing-url: ${BORROWING_SERVICE_URL:http://localhost:8083}
+    fine-url: ${FINE_SERVICE_URL:http://localhost:8084}
   security:
     jwt-secret: ${JWT_SECRET:ChangeMe_JwtSecretKey_AtLeast_32_Characters_Long_2026!}
     jwt-expiration-ms: 86400000

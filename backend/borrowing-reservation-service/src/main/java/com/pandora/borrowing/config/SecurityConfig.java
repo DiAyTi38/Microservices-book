@@ -91,6 +91,8 @@ public class SecurityConfig {
                         .hasAnyRole("READER", "LIBRARIAN", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/loans/overdue", "/api/loans/due-soon")
                         .hasAnyRole("INTERNAL", "LIBRARIAN", "ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/loans/patron/*/snapshot")
+                        .hasRole("INTERNAL")
                         .requestMatchers(HttpMethod.GET, "/api/loans/by-copy/*", "/api/loans")
                         .hasAnyRole("LIBRARIAN", "ADMIN")
                         .anyRequest().authenticated()

@@ -80,3 +80,9 @@ export interface UpdateCardStatusRequest {
   status: CardStatus;
   lockReason?: string | null;
 }
+
+export interface UpdateMyProfileRequest {
+  fullName: string;
+  email: string;
+  phone?: string | null;
+}

@@ -11,6 +11,7 @@ import type {
   PatronSummaryResponse,
   RegisterRequest,
   UpdateCardStatusRequest,
+  UpdateMyProfileRequest,
 } from '@/types/identity';
 
 export const identityApi = {
@@ -26,6 +27,11 @@ export const identityApi = {
 
   getMyProfile: async () => {
     const { data } = await apiClient.get<PatronSummaryResponse>('/api/patrons/me');
+    return data;
+  },
+
+  updateMyProfile: async (payload: UpdateMyProfileRequest) => {
+    const { data } = await apiClient.put<PatronSummaryResponse>('/api/patrons/me', payload);
     return data;
   },
 

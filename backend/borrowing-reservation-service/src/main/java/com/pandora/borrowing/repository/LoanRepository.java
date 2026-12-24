@@ -5,6 +5,9 @@ import com.pandora.borrowing.domain.enums.LoanStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
@@ -43,4 +46,17 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
      * Loans with status ACTIVE whose dueDate == targetDueDate (e.g. today + 2 days).
      */
     List<Loan> findByStatusAndDueDateOrderByIdAsc(LoanStatus status, LocalDate targetDueDate);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Loan l
+            SET l.patronName = :patronName, l.patronEmail = :patronEmail
+            WHERE l.patronId = :patronId AND l.status = :status
+            """)
+    int updatePatronSnapshotByPatronIdAndStatus(
+            @Param("patronId") Long patronId,
+            @Param("status") LoanStatus status,
+            @Param("patronName") String patronName,
+            @Param("patronEmail") String patronEmail
+    );
 }

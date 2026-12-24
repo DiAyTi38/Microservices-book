@@ -26,6 +26,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isStaff: boolean;
   loginSuccess: (data: AuthResponse) => void;
+  updateSessionProfile: (patch: { fullName: string; email: string }) => void;
   logout: (silent?: boolean) => void;
 }
 
@@ -60,6 +61,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(next);
   }, []);
 
+  const updateSessionProfile = useCallback((patch: { fullName: string; email: string }) => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const next: AuthSession = {
+        ...prev,
+        fullName: patch.fullName,
+        email: patch.email,
+      };
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
   const logout = useCallback((silent = false) => {
     localStorage.removeItem(AUTH_STORAGE_KEY);
     setSession(null);
@@ -86,9 +100,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(session),
       isStaff: session?.role === 'LIBRARIAN' || session?.role === 'ADMIN',
       loginSuccess,
+      updateSessionProfile,
       logout,
     }),
-    [session, loginSuccess, logout],
+    [session, loginSuccess, updateSessionProfile, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
