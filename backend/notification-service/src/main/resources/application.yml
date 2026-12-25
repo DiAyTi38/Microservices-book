@@ -56,8 +56,8 @@ app:
   services:
     borrowing-url: ${BORROWING_SERVICE_URL:http://localhost:8083}
   security:
-    jwt-secret: ${JWT_SECRET:ChangeMe_JwtSecretKey_AtLeast_32_Characters_Long_2026!}
-    internal-api-secret: ${INTERNAL_API_SECRET:ChangeMe_InternalServiceSecret_2026!}
+    jwt-secret: ${JWT_SECRET}
+    internal-api-secret: ${INTERNAL_API_SECRET}
   mail:
     from: ${MAIL_FROM:no-reply@pandora-library.local}
     from-name: ${MAIL_FROM_NAME:Pandora Library}

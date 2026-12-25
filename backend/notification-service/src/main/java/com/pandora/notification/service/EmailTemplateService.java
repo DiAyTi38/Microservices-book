@@ -133,6 +133,9 @@ public class EmailTemplateService {
         if ("CARD_EXPIRED".equalsIgnoreCase(unlockNote)) {
             return "Thẻ bạn đọc đã hết hạn sử dụng — vui lòng liên hệ thủ thư để gia hạn thẻ.";
         }
+        if ("MANUAL_LOCK_REMAINS".equalsIgnoreCase(unlockNote)) {
+            return "Đã gỡ khóa phạt nhưng thẻ vẫn đang có khóa thủ công từ thủ thư — vui lòng liên hệ quầy để xác minh.";
+        }
         if (Boolean.FALSE.equals(unlocked) || "false".equalsIgnoreCase(String.valueOf(unlocked))) {
             return "Thẻ bạn đọc vẫn đang tạm khóa (còn khoản phạt chưa thanh toán hoặc cần xác minh).";
         }

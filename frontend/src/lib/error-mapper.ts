@@ -14,9 +14,16 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   CARD_NOT_ACTIVE: 'Thẻ bạn đọc hiện không ở trạng thái hoạt động (bị khóa hoặc hết hạn).',
   CARD_LOCKED: 'Thẻ bạn đọc đang bị khóa do vi phạm quá hạn.',
   CARD_EXPIRED: 'Thẻ bạn đọc đã hết hạn sử dụng.',
+  CARD_EXPIRED_CANNOT_ACTIVATE: 'Thẻ đã hết hạn sử dụng — vui lòng gia hạn thẻ trước khi kích hoạt.',
+  FINE_LOCK_CANNOT_MANUAL_UNLOCK:
+    'Không thể mở khóa thủ công khi thẻ đang bị khóa do nợ phạt; vui lòng thu phạt hoặc miễn phạt tại Quầy Thu Ngân.',
+  CARD_HAS_FINE_LOCK:
+    'Không thể gia hạn thẻ khi bạn đọc vẫn còn khóa do nợ phạt; vui lòng xử lý khoản phạt trước.',
   COPY_NOT_FOUND: 'Không tìm thấy bản sao sách với mã vạch này.',
   COPY_NOT_AVAILABLE: 'Bản sao sách này hiện không có sẵn để cho mượn.',
   COPY_STATUS_CONFLICT: 'Trạng thái bản sao vừa thay đổi bởi thao tác khác, vui lòng tải lại.',
+  COPY_CURRENTLY_BORROWED: 'Không thể đổi trạng thái thủ công bản sao đang được mượn; hãy dùng Quầy Lưu Hành.',
+  FORBIDDEN_COPY_TRANSITION: 'Chỉ hệ thống mượn trả mới được chuyển trạng thái vào/ra Đang mượn (BORROWED).',
   MAX_ACTIVE_LOANS_REACHED: 'Bạn đọc đã đạt hạn ngạch tối đa 5 cuốn sách đang mượn.',
   OVERDUE_LOAN_EXISTS: 'Bạn đọc đang có sách quá hạn (từ 4 ngày trở lên) chưa trả nên tạm không thể mượn thêm hoặc gia hạn.',
   UNPAID_FINE_EXISTS: 'Bạn đọc còn khoản tiền phạt chưa thanh toán nên không thể mượn hoặc gia hạn.',

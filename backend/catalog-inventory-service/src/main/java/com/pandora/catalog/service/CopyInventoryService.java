@@ -122,46 +122,105 @@ public class CopyInventoryService {
     }
 
     /**
-     * Race-condition safe status transition used by borrowing-reservation-service (Dev 3)
-     * during check-out (AVAILABLE -> BORROWED), check-in (BORROWED -> AVAILABLE), and compensating rollback.
+     * Backwards-compatible overload defaulting to INTERNAL caller privileges (used by internal tests).
      */
     @Transactional
     public CopyDetailResponse updateCopyStatus(String barcode, UpdateCopyStatusRequest request) {
+        return updateCopyStatus(barcode, request, true);
+    }
+
+    /**
+     * Role-enforced copy state machine (H1):
+     * - Only ROLE_INTERNAL (borrowing-reservation-service S3) may transition a copy INTO or OUT OF BORROWED
+     *   (AVAILABLE <-> BORROWED, BORROWED <-> LOST).
+     * - Librarians/Admins may only transition among AVAILABLE, MAINTENANCE, LOST, and HELD.
+     */
+    @Transactional
+    public CopyDetailResponse updateCopyStatus(
+            String barcode,
+            UpdateCopyStatusRequest request,
+            boolean isInternalCaller
+    ) {
         String cleanBarcode = barcode.trim();
         CopyStatus newStatus = request.newStatus();
+        CopyStatus expected = request.expectedCurrentStatus();
 
-        if (request.expectedCurrentStatus() != null) {
-            int updated = bookCopyRepository.updateStatusAtomically(
-                    cleanBarcode,
-                    request.expectedCurrentStatus(),
-                    newStatus,
-                    OffsetDateTime.now(clock)
-            );
-            if (updated == 0) {
-                BookCopy existing = findCopyOrThrow(cleanBarcode);
+        if (!isInternalCaller) {
+            if (newStatus == CopyStatus.BORROWED || expected == CopyStatus.BORROWED) {
                 throw new BusinessException(
-                        HttpStatus.CONFLICT,
-                        "COPY_STATUS_CONFLICT",
-                        "Book copy " + cleanBarcode + " is currently " + existing.getStatus()
-                                + " (expected " + request.expectedCurrentStatus() + ")"
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_COPY_TRANSITION",
+                        "Only borrowing-reservation-service (INTERNAL) may transition copies into or out of BORROWED"
                 );
             }
-            return toCopyDetailResponse(findCopyOrThrow(cleanBarcode));
+
+            BookCopy copy = findCopyOrThrow(cleanBarcode);
+            if (copy.getStatus() == CopyStatus.BORROWED) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "COPY_CURRENTLY_BORROWED",
+                        "Cannot manually change status of BORROWED copy " + cleanBarcode
+                                + "; use Circulation Desk Check-in or Report Lost"
+                );
+            }
+
+            if (expected != null) {
+                return applyAtomicUpdate(cleanBarcode, expected, newStatus);
+            }
+
+            copy.setStatus(newStatus);
+            copy.setUpdatedAt(OffsetDateTime.now(clock));
+            BookCopy saved = bookCopyRepository.saveAndFlush(copy);
+            return toCopyDetailResponse(saved);
         }
 
-        BookCopy copy = findCopyOrThrow(cleanBarcode);
-        if (copy.getStatus() == CopyStatus.BORROWED && newStatus != CopyStatus.BORROWED) {
+        // ROLE_INTERNAL (S3) path: validate allowed state machine transitions for BORROWED lifecycle
+        if (expected == null) {
             throw new BusinessException(
-                    HttpStatus.CONFLICT,
-                    "COPY_CURRENTLY_BORROWED",
-                    "Cannot manually change status of BORROWED copy " + cleanBarcode + " without expectedCurrentStatus"
+                    HttpStatus.BAD_REQUEST,
+                    "EXPECTED_STATUS_REQUIRED",
+                    "Internal copy status transitions must specify expectedCurrentStatus"
             );
         }
 
-        copy.setStatus(newStatus);
-        copy.setUpdatedAt(OffsetDateTime.now(clock));
-        BookCopy saved = bookCopyRepository.saveAndFlush(copy);
-        return toCopyDetailResponse(saved);
+        if (!isAllowedInternalTransition(expected, newStatus)) {
+            throw new BusinessException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "INVALID_COPY_TRANSITION",
+                    "Transition from " + expected + " to " + newStatus + " is not permitted"
+            );
+        }
+
+        return applyAtomicUpdate(cleanBarcode, expected, newStatus);
+    }
+
+    private CopyDetailResponse applyAtomicUpdate(String cleanBarcode, CopyStatus expected, CopyStatus newStatus) {
+        int updated = bookCopyRepository.updateStatusAtomically(
+                cleanBarcode,
+                expected,
+                newStatus,
+                OffsetDateTime.now(clock)
+        );
+        if (updated == 0) {
+            BookCopy existing = findCopyOrThrow(cleanBarcode);
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "COPY_STATUS_CONFLICT",
+                    "Book copy " + cleanBarcode + " is currently " + existing.getStatus()
+                            + " (expected " + expected + ")"
+            );
+        }
+        return toCopyDetailResponse(findCopyOrThrow(cleanBarcode));
+    }
+
+    private boolean isAllowedInternalTransition(CopyStatus from, CopyStatus to) {
+        if (from == to) {
+            return true;
+        }
+        return (from == CopyStatus.AVAILABLE && to == CopyStatus.BORROWED)
+                || (from == CopyStatus.BORROWED && to == CopyStatus.AVAILABLE)
+                || (from == CopyStatus.BORROWED && to == CopyStatus.LOST)
+                || (from == CopyStatus.LOST && to == CopyStatus.BORROWED);
     }
 
     private BookCopy findCopyOrThrow(String cleanBarcode) {

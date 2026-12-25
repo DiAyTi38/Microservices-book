@@ -6,6 +6,7 @@ import com.pandora.identity.domain.User;
 import com.pandora.identity.dto.CardResponse;
 import com.pandora.identity.dto.CardValidationResponse;
 import com.pandora.identity.dto.IssueCardRequest;
+import com.pandora.identity.dto.RenewCardRequest;
 import com.pandora.identity.dto.UpdateCardStatusRequest;
 import com.pandora.identity.exception.CardOperationException;
 import com.pandora.identity.exception.DuplicateResourceException;
@@ -150,6 +151,99 @@ class CardServiceTest {
 
         assertThrows(CardOperationException.class, () ->
                 cardService.updateCardStatus("PDR-2026-1001", new UpdateCardStatusRequest(CardStatus.ACTIVE, null)));
+    }
+
+    @Test
+    void updateCardStatus_internalUnlockDoesNotOverrideManualLibrarianLock_H2() {
+        User user = User.builder().id(2L).fullName("Nguyen Van A").email("a@pandora.local").build();
+        MemberCard card = MemberCard.builder()
+                .id(1L)
+                .cardNumber("PDR-2026-1001")
+                .user(user)
+                .status(CardStatus.ACTIVE)
+                .issuedDate(LocalDate.now().minusMonths(1))
+                .expiryDate(LocalDate.now().plusMonths(11))
+                .build();
+        when(memberCardRepository.findByCardNumber("PDR-2026-1001")).thenReturn(Optional.of(card));
+        when(memberCardRepository.save(any(MemberCard.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Librarian locks manually
+        cardService.updateCardStatus("PDR-2026-1001",
+                new UpdateCardStatusRequest(CardStatus.LOCKED, "MANUAL_LIBRARIAN_LOCK"), false);
+        // Nightly S4 job also locks for OVERDUE_FINE -> both reasons coexist
+        CardResponse dualLocked = cardService.updateCardStatus("PDR-2026-1001",
+                new UpdateCardStatusRequest(CardStatus.LOCKED, "OVERDUE_FINE"), true);
+        assertEquals(CardStatus.LOCKED, dualLocked.status());
+        assertTrue(dualLocked.lockReason().contains("MANUAL_LIBRARIAN_LOCK"));
+        assertTrue(dualLocked.lockReason().contains("OVERDUE_FINE"));
+
+        // S4 pays fine and requests ACTIVE -> removes ONLY OVERDUE_FINE; card remains LOCKED with MANUAL_LIBRARIAN_LOCK
+        CardResponse afterFinePaid = cardService.updateCardStatus("PDR-2026-1001",
+                new UpdateCardStatusRequest(CardStatus.ACTIVE, null), true);
+        assertEquals(CardStatus.LOCKED, afterFinePaid.status());
+        assertEquals("MANUAL_LIBRARIAN_LOCK", afterFinePaid.lockReason());
+
+        // Librarian now lifts manual lock -> card finally becomes ACTIVE
+        CardResponse afterManualUnlock = cardService.updateCardStatus("PDR-2026-1001",
+                new UpdateCardStatusRequest(CardStatus.ACTIVE, null), false);
+        assertEquals(CardStatus.ACTIVE, afterManualUnlock.status());
+        assertNull(afterManualUnlock.lockReason());
+    }
+
+    @Test
+    void updateCardStatus_librarianCannotManuallyUnlockFineLockedCard_H3() {
+        User user = User.builder().id(2L).fullName("Nguyen Van A").email("a@pandora.local").build();
+        MemberCard card = MemberCard.builder()
+                .id(1L)
+                .cardNumber("PDR-2026-1001")
+                .user(user)
+                .status(CardStatus.LOCKED)
+                .lockReason("OVERDUE_FINE")
+                .issuedDate(LocalDate.now().minusMonths(1))
+                .expiryDate(LocalDate.now().plusMonths(11))
+                .build();
+        when(memberCardRepository.findByCardNumber("PDR-2026-1001")).thenReturn(Optional.of(card));
+
+        CardOperationException ex = assertThrows(CardOperationException.class, () ->
+                cardService.updateCardStatus("PDR-2026-1001",
+                        new UpdateCardStatusRequest(CardStatus.ACTIVE, null), false));
+        assertEquals("FINE_LOCK_CANNOT_MANUAL_UNLOCK", ex.getErrorCode());
+    }
+
+    @Test
+    void renewCard_revivesExpiredCardAndBlocksFineLockedCard_H5() {
+        User user = User.builder().id(2L).fullName("Nguyen Van A").email("a@pandora.local").build();
+        MemberCard expiredCard = MemberCard.builder()
+                .id(1L)
+                .cardNumber("PDR-2025-1001")
+                .user(user)
+                .status(CardStatus.EXPIRED)
+                .issuedDate(LocalDate.now().minusYears(1))
+                .expiryDate(LocalDate.now().minusDays(10))
+                .build();
+        when(memberCardRepository.findByCardNumber("PDR-2025-1001")).thenReturn(Optional.of(expiredCard));
+        when(memberCardRepository.save(any(MemberCard.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CardResponse renewed = cardService.renewCard("PDR-2025-1001", new RenewCardRequest(12));
+        assertEquals(CardStatus.ACTIVE, renewed.status());
+        assertNull(renewed.lockReason());
+        assertEquals(LocalDate.now().plusMonths(12), renewed.expiryDate());
+
+        // Card with unpaid fine lock cannot be renewed
+        MemberCard fineLocked = MemberCard.builder()
+                .id(2L)
+                .cardNumber("PDR-2025-1002")
+                .user(user)
+                .status(CardStatus.LOCKED)
+                .lockReason("OVERDUE_FINE")
+                .issuedDate(LocalDate.now().minusYears(1))
+                .expiryDate(LocalDate.now().minusDays(2))
+                .build();
+        when(memberCardRepository.findByCardNumber("PDR-2025-1002")).thenReturn(Optional.of(fineLocked));
+
+        CardOperationException ex = assertThrows(CardOperationException.class, () ->
+                cardService.renewCard("PDR-2025-1002", new RenewCardRequest(12)));
+        assertEquals("CARD_HAS_FINE_LOCK", ex.getErrorCode());
     }
 
     private CardValidationProjection projection(String cardNumber,

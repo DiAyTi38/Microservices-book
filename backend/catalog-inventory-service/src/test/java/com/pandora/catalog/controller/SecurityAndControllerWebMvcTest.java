@@ -135,7 +135,7 @@ class SecurityAndControllerWebMvcTest {
                 9L, "BC-0009", 5L, "9781617294549", "Microservices Patterns",
                 "AVAILABLE", "Floor 2 / Tech / Shelf 02"
         ));
-        when(copyInventoryService.updateCopyStatus(eq("BC-0009"), any())).thenReturn(new CopyDetailResponse(
+        when(copyInventoryService.updateCopyStatus(eq("BC-0009"), any(), eq(true))).thenReturn(new CopyDetailResponse(
                 9L, "BC-0009", 5L, "9781617294549", "Microservices Patterns",
                 "BORROWED", "Floor 2 / Tech / Shelf 02"
         ));

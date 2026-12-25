@@ -71,6 +71,7 @@
   - Tài khoản Độc giả mẫu (`V2__seed_demo_data.sql`): `reader1`..`reader4` / `Reader@2026` (`userId = 2..5`, thẻ `PDR-2026-0001`..`PDR-2026-0004`).
 - `POST /api/auth/register` — Đăng ký tài khoản độc giả mới (`READER`, bắt đầu từ `userId >= 6`).
 - `POST /api/cards/issue` — Cấp thẻ mượn cho `userId` (`LIBRARIAN`, mỗi user tối đa 1 thẻ).
+- `POST /api/cards/{cardNo}/renew` — Gia hạn ngày hết hạn thẻ thêm `validityMonths` tháng (mặc định 12, chỉ cho phép khi không còn khóa phạt `OVERDUE_FINE`/`LOST_BOOK_FINE`, tự mở lại thẻ `EXPIRED` → `ACTIVE`).
 - `GET /api/patrons?status=ACTIVE|LOCKED|EXPIRED&keyword=&page=0&size=20` — Danh sách toàn bộ bạn đọc `READER` (bao gồm cả tài khoản mới đăng ký chưa có thẻ khi không lọc `status`, tự động suy diễn `EXPIRED` theo `expiryDate`).
 - `GET /api/patrons/stats` — Thống kê tổng bạn đọc và số thẻ hiệu lực theo trạng thái (Ảnh 4).
 - `GET /api/patrons/me` — Hồ sơ & thẻ điện tử của bạn đọc đang đăng nhập (Ảnh 2).

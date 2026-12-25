@@ -3,6 +3,7 @@ package com.pandora.identity.controller;
 import com.pandora.identity.dto.CardResponse;
 import com.pandora.identity.dto.CardValidationResponse;
 import com.pandora.identity.dto.IssueCardRequest;
+import com.pandora.identity.dto.RenewCardRequest;
 import com.pandora.identity.dto.UpdateCardStatusRequest;
 import com.pandora.identity.service.CardService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -12,12 +13,13 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/cards")
 @RequiredArgsConstructor
-@Tag(name = "Member Cards", description = "Member card issuance, validation, and lock/unlock lifecycle")
+@Tag(name = "Member Cards", description = "Member card issuance, validation, renewal, and lock/unlock lifecycle")
 public class CardController {
 
     private final CardService cardService;
@@ -52,7 +54,20 @@ public class CardController {
             }
     )
     public ResponseEntity<CardResponse> updateCardStatus(@PathVariable("cardNo") String cardNo,
-                                                         @Valid @RequestBody UpdateCardStatusRequest request) {
-        return ResponseEntity.ok(cardService.updateCardStatus(cardNo, request));
+                                                         @Valid @RequestBody UpdateCardStatusRequest request,
+                                                         Authentication authentication) {
+        boolean isInternalCaller = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_INTERNAL".equals(a.getAuthority()));
+        return ResponseEntity.ok(cardService.updateCardStatus(cardNo, request, isInternalCaller));
+    }
+
+    @PostMapping("/{cardNo}/renew")
+    @Operation(
+            summary = "Renew member card expiry date by N months (LIBRARIAN/ADMIN, blocked when unpaid fine locks exist)",
+            security = @SecurityRequirement(name = "BearerAuth")
+    )
+    public ResponseEntity<CardResponse> renewCard(@PathVariable("cardNo") String cardNo,
+                                                  @Valid @RequestBody(required = false) RenewCardRequest request) {
+        return ResponseEntity.ok(cardService.renewCard(cardNo, request));
     }
 }

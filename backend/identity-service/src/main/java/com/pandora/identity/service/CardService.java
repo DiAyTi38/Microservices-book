@@ -7,6 +7,7 @@ import com.pandora.identity.domain.User;
 import com.pandora.identity.dto.CardResponse;
 import com.pandora.identity.dto.CardValidationResponse;
 import com.pandora.identity.dto.IssueCardRequest;
+import com.pandora.identity.dto.RenewCardRequest;
 import com.pandora.identity.dto.UpdateCardStatusRequest;
 import com.pandora.identity.exception.CardOperationException;
 import com.pandora.identity.exception.DuplicateResourceException;
@@ -23,12 +24,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.Set;
 
 @Service
 public class CardService {
 
     private static final int DEFAULT_VALIDITY_MONTHS = 12;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Set<String> FINE_LOCK_REASONS = Set.of("OVERDUE_FINE", "LOST_BOOK_FINE");
+    private static final String DEFAULT_INTERNAL_LOCK_REASON = "OVERDUE_FINE";
+    private static final String DEFAULT_MANUAL_LOCK_REASON = "MANUAL_LIBRARIAN_LOCK";
 
     private final MemberCardRepository memberCardRepository;
     private final UserRepository userRepository;
@@ -115,20 +120,39 @@ public class CardService {
     }
 
     /**
-     * Idempotent status transition used by Librarians and fine-penalty-service (Lock/Unlock).
+     * Backwards-compatible overload defaulting to INTERNAL caller privileges (used by internal tests).
      */
     @Transactional
     public CardResponse updateCardStatus(String cardNumber, UpdateCardStatusRequest request) {
+        return updateCardStatus(cardNumber, request, true);
+    }
+
+    /**
+     * Role-aware card lock/unlock lifecycle (H2 & H3):
+     * - Locking ADDS the reason into member_card_lock_reasons without overwriting other lock reasons.
+     * - Unlocking by ROLE_INTERNAL (S4 after fine payment/waive) removes ONLY fine lock reasons
+     *   (OVERDUE_FINE, LOST_BOOK_FINE); the card becomes ACTIVE only when no lock reasons remain.
+     * - Manual unlock by LIBRARIAN/ADMIN cannot bypass active fine locks; if both manual & fine locks exist,
+     *   only manual locks are removed while fine locks remain until settled at the Cashier Desk.
+     */
+    @Transactional
+    public CardResponse updateCardStatus(String cardNumber,
+                                         UpdateCardStatusRequest request,
+                                         boolean isInternalCaller) {
         MemberCard card = memberCardRepository.findByCardNumber(cardNumber.trim())
                 .orElseThrow(() -> new ResourceNotFoundException("CARD_NOT_FOUND",
                         "Member card not found: " + cardNumber));
 
+        card.initializeLockReasonsIfNeeded();
+
         if (request.status() == CardStatus.LOCKED) {
+            String fallback = isInternalCaller ? DEFAULT_INTERNAL_LOCK_REASON : DEFAULT_MANUAL_LOCK_REASON;
             String reason = (request.lockReason() != null && !request.lockReason().isBlank())
                     ? request.lockReason().trim()
-                    : "LOCKED_BY_SYSTEM";
+                    : fallback;
+            card.getLockReasons().add(reason);
             card.setStatus(CardStatus.LOCKED);
-            card.setLockReason(reason);
+            card.syncLockReasonSummary();
         } else if (request.status() == CardStatus.ACTIVE) {
             if (card.getExpiryDate().isBefore(today())) {
                 throw new CardOperationException(
@@ -137,15 +161,93 @@ public class CardService {
                         "Cannot activate an expired card; renew expiry date first"
                 );
             }
-            card.setStatus(CardStatus.ACTIVE);
-            card.setLockReason(null);
+
+            if (isInternalCaller) {
+                card.getLockReasons().removeIf(FINE_LOCK_REASONS::contains);
+                if (card.getLockReasons().isEmpty()) {
+                    card.setStatus(CardStatus.ACTIVE);
+                    card.setLockReason(null);
+                } else {
+                    card.setStatus(CardStatus.LOCKED);
+                    card.syncLockReasonSummary();
+                }
+            } else {
+                boolean hasFineLock = hasFineLock(card);
+                boolean hasManualLock = hasNonFineLock(card);
+                if (hasFineLock && !hasManualLock) {
+                    throw new CardOperationException(
+                            HttpStatus.UNPROCESSABLE_ENTITY,
+                            "FINE_LOCK_CANNOT_MANUAL_UNLOCK",
+                            "Cannot manually unlock a card locked for unpaid fines; settle or waive fines at the Cashier Desk first"
+                    );
+                }
+                if (hasFineLock) {
+                    card.getLockReasons().removeIf(reason -> !FINE_LOCK_REASONS.contains(reason));
+                    card.setStatus(CardStatus.LOCKED);
+                    card.syncLockReasonSummary();
+                } else {
+                    card.getLockReasons().clear();
+                    card.setStatus(CardStatus.ACTIVE);
+                    card.setLockReason(null);
+                }
+            }
         } else if (request.status() == CardStatus.EXPIRED) {
             card.setStatus(CardStatus.EXPIRED);
-            card.setLockReason(request.lockReason());
+            if (request.lockReason() != null && !request.lockReason().isBlank()) {
+                card.setLockReason(request.lockReason().trim());
+            } else {
+                card.syncLockReasonSummary();
+            }
         }
 
         MemberCard saved = memberCardRepository.save(card);
         return toCardResponse(saved, saved.getUser());
+    }
+
+    /**
+     * Renews a member card's expiry date by N months (H5).
+     * Blocked while unpaid fine lock reasons (OVERDUE_FINE / LOST_BOOK_FINE) remain on the card.
+     * Revives an EXPIRED card to ACTIVE when no lock reasons remain.
+     */
+    @Transactional
+    public CardResponse renewCard(String cardNumber, RenewCardRequest request) {
+        MemberCard card = memberCardRepository.findByCardNumber(cardNumber.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("CARD_NOT_FOUND",
+                        "Member card not found: " + cardNumber));
+
+        card.initializeLockReasonsIfNeeded();
+
+        if (hasFineLock(card)) {
+            throw new CardOperationException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "CARD_HAS_FINE_LOCK",
+                    "Cannot renew member card while unpaid fine locks remain; settle or waive fines first"
+            );
+        }
+
+        int months = request != null ? request.resolvedValidityMonths() : DEFAULT_VALIDITY_MONTHS;
+        LocalDate currentDate = today();
+        LocalDate baseDate = card.getExpiryDate().isAfter(currentDate) ? card.getExpiryDate() : currentDate;
+        card.setExpiryDate(baseDate.plusMonths(months));
+
+        if (card.getLockReasons().isEmpty()) {
+            card.setStatus(CardStatus.ACTIVE);
+            card.setLockReason(null);
+        } else {
+            card.setStatus(CardStatus.LOCKED);
+            card.syncLockReasonSummary();
+        }
+
+        MemberCard saved = memberCardRepository.save(card);
+        return toCardResponse(saved, saved.getUser());
+    }
+
+    private boolean hasFineLock(MemberCard card) {
+        return card.getLockReasons().stream().anyMatch(FINE_LOCK_REASONS::contains);
+    }
+
+    private boolean hasNonFineLock(MemberCard card) {
+        return card.getLockReasons().stream().anyMatch(reason -> !FINE_LOCK_REASONS.contains(reason));
     }
 
     private LocalDate today() {
