@@ -384,4 +384,28 @@ class PaymentServiceTest {
         assertThat(res.cardUnlocked()).isFalse();
         assertThat(res.unlockNote()).isEqualTo("MANUAL_LOCK_REMAINS");
     }
+
+    @Test
+    void payFineShouldNotCallExternalServicesWhenDbCommitFails_M5() {
+        PaymentService serviceWithFailingCommit = new PaymentService(
+                fineRepository,
+                paymentTransactionRepository,
+                paymentTransactionItemRepository,
+                integrationGateway,
+                new org.springframework.transaction.support.TransactionOperations() {
+                    @Override
+                    public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
+                        throw new RuntimeException("Simulated DB commit failure");
+                    }
+                }
+        );
+
+        assertThatThrownBy(() -> serviceWithFailingCommit.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, "CASH-FAIL"), librarianAuth))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Simulated DB commit failure");
+
+        verify(integrationGateway, never()).unlockCard(any());
+        verify(integrationGateway, never()).sendNotificationBestEffort(any());
+    }
 }

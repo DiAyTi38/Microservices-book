@@ -226,4 +226,41 @@ class CopyInventoryServiceTest {
 
         assertThat(response.status()).isEqualTo("MAINTENANCE");
     }
+
+    @Test
+    void librarianCannotPlaceCopyIntoUnsupportedHeldStatus_M7() {
+        assertThatThrownBy(() -> copyInventoryService.updateCopyStatus(
+                "BC-0001",
+                new UpdateCopyStatusRequest(CopyStatus.AVAILABLE, CopyStatus.HELD),
+                false
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(be.getErrorCode()).isEqualTo("HELD_STATUS_NOT_SUPPORTED");
+                });
+    }
+
+    @Test
+    void librarianCanReleaseLegacyHeldCopyBackToAvailable_M7() {
+        Book book = Book.builder().id(10L).isbn("9780135957059").title("Pragmatic Programmer").shelfLocation("Shelf 01").build();
+        BookCopy held = BookCopy.builder()
+                .id(28L).book(book).barcode("BC-0028").status(CopyStatus.HELD).build();
+        BookCopy released = BookCopy.builder()
+                .id(28L).book(book).barcode("BC-0028").status(CopyStatus.AVAILABLE).build();
+
+        when(bookCopyRepository.findByBarcodeWithBook("BC-0028")).thenReturn(Optional.of(held), Optional.of(released));
+        when(bookCopyRepository.updateStatusAtomically(
+                eq("BC-0028"), eq(CopyStatus.HELD), eq(CopyStatus.AVAILABLE), any(OffsetDateTime.class)
+        )).thenReturn(1);
+
+        CopyDetailResponse response = copyInventoryService.updateCopyStatus(
+                "BC-0028",
+                new UpdateCopyStatusRequest(CopyStatus.HELD, CopyStatus.AVAILABLE),
+                false
+        );
+
+        assertThat(response.status()).isEqualTo("AVAILABLE");
+    }
 }

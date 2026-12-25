@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -110,13 +111,13 @@ public class BookCatalogService {
 
     @Transactional(readOnly = true)
     public CatalogStatsResponse getCatalogStats() {
-        long totalTitles = bookRepository.count();
-        long totalCopies = bookCopyRepository.count();
-        long availableCopies = bookCopyRepository.countByStatus(CopyStatus.AVAILABLE);
-        long borrowedCopies = bookCopyRepository.countByStatus(CopyStatus.BORROWED);
-        long heldCopies = bookCopyRepository.countByStatus(CopyStatus.HELD);
-        long maintenanceCopies = bookCopyRepository.countByStatus(CopyStatus.MAINTENANCE);
-        long lostCopies = bookCopyRepository.countByStatus(CopyStatus.LOST);
+        long totalTitles = bookRepository.countByDeletedAtIsNull();
+        long totalCopies = bookCopyRepository.countByDeletedAtIsNull();
+        long availableCopies = bookCopyRepository.countByStatusAndDeletedAtIsNull(CopyStatus.AVAILABLE);
+        long borrowedCopies = bookCopyRepository.countByStatusAndDeletedAtIsNull(CopyStatus.BORROWED);
+        long heldCopies = bookCopyRepository.countByStatusAndDeletedAtIsNull(CopyStatus.HELD);
+        long maintenanceCopies = bookCopyRepository.countByStatusAndDeletedAtIsNull(CopyStatus.MAINTENANCE);
+        long lostCopies = bookCopyRepository.countByStatusAndDeletedAtIsNull(CopyStatus.LOST);
         long outOfStockTitles = bookCopyRepository.countBooksWithNoAvailableCopies();
 
         return new CatalogStatsResponse(
@@ -134,7 +135,7 @@ public class BookCatalogService {
     @Transactional
     public BookResponse createBook(CreateBookRequest request) {
         String isbn = request.isbn().trim();
-        if (bookRepository.existsByIsbn(isbn)) {
+        if (bookRepository.existsByIsbnAndDeletedAtIsNull(isbn)) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "BOOK_ISBN_EXISTS",
@@ -209,7 +210,7 @@ public class BookCatalogService {
                 ));
 
         String isbn = request.isbn().trim();
-        if (bookRepository.existsByIsbnAndIdNot(isbn, id)) {
+        if (bookRepository.existsByIsbnAndIdNotAndDeletedAtIsNull(isbn, id)) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "BOOK_ISBN_EXISTS",
@@ -255,19 +256,22 @@ public class BookCatalogService {
         return toResponse(saved, counts);
     }
 
+    /**
+     * Soft-deletes a book and its non-active copies under PESSIMISTIC_WRITE row locks on all active copies (M6).
+     * Prevents race conditions with concurrent S3 checkouts and preserves LOST/MAINTENANCE copy history.
+     */
     @Transactional
     public void deleteBook(Long id) {
-        Book book = bookRepository.findById(id)
+        Book book = bookRepository.findByIdAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new BusinessException(
                         HttpStatus.NOT_FOUND,
                         "BOOK_NOT_FOUND",
                         "Book not found with id: " + id
                 ));
 
-        boolean hasActiveCopies = bookCopyRepository.existsByBookIdAndStatusIn(
-                id,
-                List.of(CopyStatus.BORROWED, CopyStatus.HELD)
-        );
+        List<BookCopy> lockedCopies = bookCopyRepository.findAllActiveByBookIdForUpdate(id);
+        boolean hasActiveCopies = lockedCopies.stream()
+                .anyMatch(copy -> copy.getStatus() == CopyStatus.BORROWED || copy.getStatus() == CopyStatus.HELD);
         if (hasActiveCopies) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -276,8 +280,17 @@ public class BookCatalogService {
             );
         }
 
-        bookCopyRepository.deleteAllByBookId(id);
-        bookRepository.delete(book);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        for (BookCopy copy : lockedCopies) {
+            copy.setDeletedAt(now);
+            copy.setUpdatedAt(now);
+        }
+        if (!lockedCopies.isEmpty()) {
+            bookCopyRepository.saveAll(lockedCopies);
+        }
+        book.setDeletedAt(now);
+        book.setUpdatedAt(now);
+        bookRepository.saveAndFlush(book);
     }
 
     private String allocateNextBarcode() {
@@ -329,7 +342,7 @@ public class BookCatalogService {
                 availableCopies,
                 borrowedCopies,
                 heldCopies,
-                availableCopies == 0,
+                false, // M7: Reservations are disabled in Spec v1.1; never advertise books as reservable
                 book.getCreatedAt(),
                 book.getUpdatedAt()
         );

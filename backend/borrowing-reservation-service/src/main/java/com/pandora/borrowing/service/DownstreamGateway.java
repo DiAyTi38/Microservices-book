@@ -6,6 +6,8 @@ import com.pandora.borrowing.client.IdentityClient;
 import com.pandora.borrowing.client.NotificationClient;
 import com.pandora.borrowing.client.dto.CardValidationResponse;
 import com.pandora.borrowing.client.dto.CopyDetailResponse;
+import com.pandora.borrowing.client.dto.FinePolicyResponse;
+import com.pandora.borrowing.client.dto.RevertSettlementResponse;
 import com.pandora.borrowing.client.dto.SendNotificationRequest;
 import com.pandora.borrowing.client.dto.SettleLostRequest;
 import com.pandora.borrowing.client.dto.SettleReturnRequest;
@@ -226,6 +228,36 @@ public class DownstreamGateway {
                     "FINE_SERVICE_UNAVAILABLE",
                     "Fine service is currently unreachable; please retry reporting lost book"
             );
+        }
+    }
+
+    public RevertSettlementResponse revertFineSettlement(Long loanId) {
+        try {
+            return fineClient.revertSettlement(loanId);
+        } catch (DownstreamServiceException ex) {
+            log.error("Fine service error reverting settlement for loan {}: HTTP {} - {}",
+                    loanId, ex.getHttpStatus(), ex.getMessage());
+            throw new BusinessException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FINE_SERVICE_UNAVAILABLE",
+                    "Unable to revert fine settlement in fine-penalty-service"
+            );
+        } catch (FeignException ex) {
+            log.error("Fine service unreachable reverting settlement for loan {}: {}", loanId, ex.getMessage());
+            throw new BusinessException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FINE_SERVICE_UNAVAILABLE",
+                    "Fine service is currently unreachable while reverting settlement"
+            );
+        }
+    }
+
+    public FinePolicyResponse getFinePolicyBestEffort() {
+        try {
+            return fineClient.getPolicy();
+        } catch (Exception ex) {
+            log.debug("Unable to fetch fine policy from S4 (falling back to cached/default policy): {}", ex.getMessage());
+            return null;
         }
     }
 

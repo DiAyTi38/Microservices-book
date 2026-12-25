@@ -211,7 +211,11 @@ export function CopiesDrawer({
                           className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
                         >
                           <option value="AVAILABLE">Sẵn sàng</option>
-                          <option value="HELD">Tạm giữ</option>
+                          {copy.status === 'HELD' && (
+                            <option value="HELD" disabled>
+                              Tạm giữ (ngừng hỗ trợ)
+                            </option>
+                          )}
                           <option value="MAINTENANCE">Bảo trì</option>
                           <option value="LOST">Báo mất</option>
                         </select>

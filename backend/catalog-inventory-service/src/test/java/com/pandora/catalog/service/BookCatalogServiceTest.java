@@ -97,7 +97,8 @@ class BookCatalogServiceTest {
         BookResponse item = response.items().getFirst();
         assertThat(item.totalCopies()).isEqualTo(3L);
         assertThat(item.availableCopies()).isZero();
-        assertThat(item.reservable()).isTrue();
+        // M7: Spec v1.1 has no reservation flow; reservable must always be false
+        assertThat(item.reservable()).isFalse();
     }
 
     @Test
@@ -105,7 +106,7 @@ class BookCatalogServiceTest {
         Author author = Author.builder().id(5L).name("Chris Richardson").build();
         Category category = Category.builder().id(2L).name("Microservices").slug("microservices").build();
 
-        when(bookRepository.existsByIsbn("9781617294549")).thenReturn(false);
+        when(bookRepository.existsByIsbnAndDeletedAtIsNull("9781617294549")).thenReturn(false);
         when(authorRepository.findById(5L)).thenReturn(Optional.of(author));
         when(categoryRepository.findById(2L)).thenReturn(Optional.of(category));
         when(bookRepository.saveAndFlush(any(Book.class))).thenAnswer(inv -> {
@@ -143,7 +144,7 @@ class BookCatalogServiceTest {
 
     @Test
     void createBookDuplicateIsbnThrowsConflict() {
-        when(bookRepository.existsByIsbn("9780134685991")).thenReturn(true);
+        when(bookRepository.existsByIsbnAndDeletedAtIsNull("9780134685991")).thenReturn(true);
 
         CreateBookRequest request = new CreateBookRequest(
                 "9780134685991", "Effective Java", null, 1L, 1L,
@@ -163,9 +164,9 @@ class BookCatalogServiceTest {
     @Test
     void deleteBookWithBorrowedCopiesThrowsConflict() {
         Book book = Book.builder().id(1L).title("Effective Java").build();
-        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
-        when(bookCopyRepository.existsByBookIdAndStatusIn(1L, List.of(CopyStatus.BORROWED, CopyStatus.HELD)))
-                .thenReturn(true);
+        BookCopy borrowed = BookCopy.builder().id(11L).book(book).barcode("BC-0001").status(CopyStatus.BORROWED).build();
+        when(bookRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(book));
+        when(bookCopyRepository.findAllActiveByBookIdForUpdate(1L)).thenReturn(List.of(borrowed));
 
         assertThatThrownBy(() -> bookCatalogService.deleteBook(1L))
                 .isInstanceOf(BusinessException.class)
@@ -175,6 +176,25 @@ class BookCatalogServiceTest {
                     assertThat(be.getErrorCode()).isEqualTo("BOOK_HAS_ACTIVE_COPIES");
                 });
 
+        verify(bookRepository, never()).delete(any());
+        verify(bookRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void deleteBookSoftDeletesBookAndNonActiveCopiesUnderRowLock_M6() {
+        Book book = Book.builder().id(2L).title("Clean Code").build();
+        BookCopy available = BookCopy.builder().id(21L).book(book).barcode("BC-0021").status(CopyStatus.AVAILABLE).build();
+        BookCopy lost = BookCopy.builder().id(22L).book(book).barcode("BC-0022").status(CopyStatus.LOST).build();
+        when(bookRepository.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(book));
+        when(bookCopyRepository.findAllActiveByBookIdForUpdate(2L)).thenReturn(List.of(available, lost));
+
+        bookCatalogService.deleteBook(2L);
+
+        assertThat(book.getDeletedAt()).isNotNull();
+        assertThat(available.getDeletedAt()).isNotNull();
+        assertThat(lost.getDeletedAt()).isNotNull();
+        verify(bookCopyRepository).saveAll(List.of(available, lost));
+        verify(bookRepository).saveAndFlush(book);
         verify(bookRepository, never()).delete(any());
     }
 }

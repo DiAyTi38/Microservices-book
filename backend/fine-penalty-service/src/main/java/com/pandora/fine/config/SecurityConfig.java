@@ -72,10 +72,14 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/fines/policy")
+                        .hasAnyRole("INTERNAL", "READER", "LIBRARIAN", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/fines/patron/*", "/api/fines/patron/*/**")
                         .hasAnyRole("INTERNAL", "READER", "LIBRARIAN", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/fines/settle-return", "/api/fines/settle-lost", "/api/fines/calculate")
                         .hasAnyRole("INTERNAL", "LIBRARIAN", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/fines/revert-settlement/*")
+                        .hasRole("INTERNAL")
                         .requestMatchers(HttpMethod.PATCH, "/api/fines/patron/*/snapshot")
                         .hasRole("INTERNAL")
                         .requestMatchers(HttpMethod.POST, "/api/fines/*/pay", "/api/fines/pay-batch", "/api/fines/*/waive",

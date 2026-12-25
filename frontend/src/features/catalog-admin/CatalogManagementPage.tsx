@@ -208,7 +208,7 @@ export function CatalogManagementPage() {
             { label: 'Tổng bản sao', value: stats.totalCopies, tone: 'text-blue-700' },
             { label: 'Sẵn trên kệ', value: stats.availableCopies, tone: 'text-emerald-700' },
             { label: 'Đang được mượn', value: stats.borrowedCopies, tone: 'text-amber-700' },
-            { label: 'Tạm giữ / Bảo trì', value: stats.heldCopies + stats.maintenanceCopies, tone: 'text-slate-700' },
+            { label: 'Bảo trì', value: stats.maintenanceCopies, tone: 'text-slate-700' },
             { label: 'Hết sách trên kệ', value: stats.outOfStockTitles, tone: 'text-rose-700' },
           ].map((kpi) => (
             <div

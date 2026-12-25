@@ -6,6 +6,7 @@ import com.pandora.borrowing.client.IdentityClient;
 import com.pandora.borrowing.client.NotificationClient;
 import com.pandora.borrowing.client.dto.CardValidationResponse;
 import com.pandora.borrowing.client.dto.CopyDetailResponse;
+import com.pandora.borrowing.client.dto.RevertSettlementResponse;
 import com.pandora.borrowing.client.dto.SendNotificationRequest;
 import com.pandora.borrowing.client.dto.SettleLostRequest;
 import com.pandora.borrowing.client.dto.SettleReturnRequest;
@@ -67,6 +68,8 @@ class CirculationServiceTest {
     private FineClient fineClient;
     @Mock
     private NotificationClient notificationClient;
+    @Mock
+    private CompensationOutboxService compensationOutboxService;
 
     private CirculationService circulationService;
     private AuthenticatedPrincipal librarian;
@@ -74,7 +77,14 @@ class CirculationServiceTest {
     @BeforeEach
     void setUp() {
         DownstreamGateway gateway = new DownstreamGateway(identityClient, catalogClient, fineClient, notificationClient);
-        circulationService = new CirculationService(loanRepository, gateway, new LoanStateCalculator(), FIXED_CLOCK);
+        circulationService = new CirculationService(
+                loanRepository,
+                gateway,
+                new LoanStateCalculator(),
+                FIXED_CLOCK,
+                new CheckoutPersistenceService(loanRepository),
+                compensationOutboxService
+        );
         librarian = new AuthenticatedPrincipal(1L, "librarian", RoleName.LIBRARIAN, null);
     }
 
@@ -216,9 +226,11 @@ class CirculationServiceTest {
     }
 
     @Test
-    void checkinWithinGracePeriodDoesNotCallFineService() {
+    void checkinWithinGracePeriodDelegatesToFineServiceAndHandlesNoFine_M4() {
         Loan graceLoan = sampleActiveLoan(3L, "BC-0007", LocalDate.of(2026, 12, 12)); // 3 days late -> GRACE
         when(loanRepository.findByCopyBarcodeAndStatus("BC-0007", LoanStatus.ACTIVE)).thenReturn(Optional.of(graceLoan));
+        when(fineClient.settleReturn(any(SettleReturnRequest.class)))
+                .thenReturn(new SettleReturnResponse(null, 3L, 3L, 0L, "NO_FINE"));
         when(loanRepository.saveAndFlush(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CheckinResponse response = circulationService.checkin(new CheckinRequest("BC-0007"));
@@ -229,8 +241,21 @@ class CirculationServiceTest {
         assertThat(response.fineSettlement()).isNull();
         assertThat(response.loan().status()).isEqualTo(LoanStatus.RETURNED);
 
-        verify(fineClient, never()).settleReturn(any());
+        verify(fineClient).settleReturn(any(SettleReturnRequest.class));
         verify(catalogClient).updateCopyStatus("BC-0007", new UpdateCopyStatusRequest("BORROWED", "AVAILABLE"));
+    }
+
+    @Test
+    void checkinOnTimeDoesNotCallFineService() {
+        Loan onTimeLoan = sampleActiveLoan(1L, "BC-0001", LocalDate.of(2026, 12, 24));
+        when(loanRepository.findByCopyBarcodeAndStatus("BC-0001", LoanStatus.ACTIVE)).thenReturn(Optional.of(onTimeLoan));
+        when(loanRepository.saveAndFlush(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CheckinResponse response = circulationService.checkin(new CheckinRequest("BC-0001"));
+
+        assertThat(response.daysLate()).isZero();
+        assertThat(response.fineIncurred()).isFalse();
+        verify(fineClient, never()).settleReturn(any());
     }
 
     @Test
@@ -376,6 +401,70 @@ class CirculationServiceTest {
         verify(fineClient, never()).getUnpaidSummary(any());
         verify(catalogClient, never()).updateCopyStatus(any(), any());
         verify(loanRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void checkoutUnderPatronLockRejectsSixthConcurrentLoanAndCompensatesCatalog_M3() {
+        when(identityClient.validateCard("PDR-2026-0001")).thenReturn(activeCard());
+        // Pre-check sees 4 loans, but once serialized inside advisory lock another desk just committed the 5th loan
+        when(loanRepository.countByPatronIdAndStatus(2L, LoanStatus.ACTIVE)).thenReturn(4L, 5L);
+        when(fineClient.getUnpaidSummary(2L)).thenReturn(new UnpaidFineSummaryResponse(2L, 0, 0L));
+        when(catalogClient.getCopyByBarcode("BC-0009")).thenReturn(availableCopy());
+        when(loanRepository.existsByPatronIdAndBookIdAndStatus(2L, 5L, LoanStatus.ACTIVE)).thenReturn(false);
+        when(loanRepository.existsByCopyBarcodeAndStatus("BC-0009", LoanStatus.ACTIVE)).thenReturn(false);
+        when(catalogClient.updateCopyStatus("BC-0009", new UpdateCopyStatusRequest("AVAILABLE", "BORROWED")))
+                .thenReturn(availableCopy());
+
+        assertThatThrownBy(() -> circulationService.checkout(
+                new CheckoutRequest("PDR-2026-0001", "BC-0009"), librarian))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("MAX_ACTIVE_LOANS_REACHED");
+
+        verify(loanRepository).acquirePatronCheckoutLock(2L);
+        verify(catalogClient).updateCopyStatus("BC-0009", new UpdateCopyStatusRequest("BORROWED", "AVAILABLE"));
+        verify(loanRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void checkinCompensatesBothFineSettlementAndCatalogWhenDbUpdateFails_M1() {
+        Loan overdueLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6));
+        when(loanRepository.findByCopyBarcodeAndStatus("BC-0005", LoanStatus.ACTIVE)).thenReturn(Optional.of(overdueLoan));
+        when(fineClient.settleReturn(any(SettleReturnRequest.class)))
+                .thenReturn(new SettleReturnResponse(1L, 4L, 9L, 45_000L, "UNPAID"));
+        when(loanRepository.saveAndFlush(any(Loan.class))).thenThrow(new RuntimeException("DB crashed after S4 settle"));
+        when(fineClient.revertSettlement(4L))
+                .thenReturn(new RevertSettlementResponse(4L, 1L, "REVERTED_RETURNED_DATE", false));
+
+        assertThatThrownBy(() -> circulationService.checkin(new CheckinRequest("BC-0005")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("CHECKIN_FAILED");
+
+        verify(fineClient).revertSettlement(4L);
+        verify(catalogClient).updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("AVAILABLE", "BORROWED"));
+    }
+
+    @Test
+    void failedCompensationsAreEnqueuedIntoCompensationOutbox_M2() {
+        Loan overdueLoan = sampleActiveLoan(4L, "BC-0005", LocalDate.of(2026, 12, 6));
+        when(loanRepository.findByCopyBarcodeAndStatus("BC-0005", LoanStatus.ACTIVE)).thenReturn(Optional.of(overdueLoan));
+        when(fineClient.settleReturn(any(SettleReturnRequest.class)))
+                .thenReturn(new SettleReturnResponse(1L, 4L, 9L, 45_000L, "UNPAID"));
+        when(loanRepository.saveAndFlush(any(Loan.class))).thenThrow(new RuntimeException("DB write failed"));
+        when(fineClient.revertSettlement(4L)).thenThrow(new RuntimeException("S4 unreachable during revert"));
+        when(catalogClient.updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("BORROWED", "AVAILABLE")))
+                .thenReturn(availableCopy());
+        when(catalogClient.updateCopyStatus("BC-0005", new UpdateCopyStatusRequest("AVAILABLE", "BORROWED")))
+                .thenThrow(new RuntimeException("S2 unreachable during rollback"));
+
+        assertThatThrownBy(() -> circulationService.checkin(new CheckinRequest("BC-0005")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("CHECKIN_FAILED");
+
+        verify(compensationOutboxService).enqueueFineRevert(eq(4L), any());
+        verify(compensationOutboxService).enqueueCopyRollback(eq("BC-0005"), eq("AVAILABLE"), eq("BORROWED"), any());
     }
 
     private void stubValidCheckoutPreconditions() {

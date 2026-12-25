@@ -1,5 +1,7 @@
 package com.pandora.borrowing.client;
 
+import com.pandora.borrowing.client.dto.FinePolicyResponse;
+import com.pandora.borrowing.client.dto.RevertSettlementResponse;
 import com.pandora.borrowing.client.dto.SettleLostRequest;
 import com.pandora.borrowing.client.dto.SettleReturnRequest;
 import com.pandora.borrowing.client.dto.SettleReturnResponse;
@@ -18,6 +20,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 )
 public interface FineClient {
 
+    @GetMapping("/api/fines/policy")
+    FinePolicyResponse getPolicy();
+
     @GetMapping("/api/fines/patron/{patronId}/unpaid-summary")
     UnpaidFineSummaryResponse getUnpaidSummary(@PathVariable("patronId") Long patronId);
 
@@ -26,4 +31,7 @@ public interface FineClient {
 
     @PostMapping("/api/fines/settle-lost")
     SettleReturnResponse settleLost(@RequestBody SettleLostRequest request);
+
+    @PostMapping("/api/fines/revert-settlement/{loanId}")
+    RevertSettlementResponse revertSettlement(@PathVariable("loanId") Long loanId);
 }

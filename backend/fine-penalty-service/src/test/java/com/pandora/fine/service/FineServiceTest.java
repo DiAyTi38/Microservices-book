@@ -271,4 +271,77 @@ class FineServiceTest {
         assertThat(res.status()).isEqualTo("UNPAID");
         verify(integrationGateway).lockCardForLostBook("PDR-2026-0001");
     }
+
+    @Test
+    void getPolicyShouldExposeConfiguredFineProperties_M4() {
+        var policy = fineService.getPolicy();
+        assertThat(policy.gracePeriodDays()).isEqualTo(3);
+        assertThat(policy.cardLockThresholdDays()).isEqualTo(4);
+        assertThat(policy.dailyRate()).isEqualTo(5_000L);
+        assertThat(policy.maxFineDays()).isEqualTo(90);
+        assertThat(policy.maxFineCap()).isEqualTo(450_000L);
+    }
+
+    @Test
+    void revertSettlementShouldReopenOverdueFineReturnedDate_M1() {
+        Fine frozenOverdue = Fine.builder()
+                .id(1L).loanId(4L).patronId(5L).cardNumber("PDR-2026-0004")
+                .dueDate(LocalDate.now().minusDays(9)).returnedDate(LocalDate.now())
+                .daysLate(9).dailyRate(5_000L).amount(45_000L)
+                .fineType(FineType.OVERDUE).status(FineStatus.UNPAID)
+                .build();
+        when(fineRepository.findByLoanId(4L)).thenReturn(Optional.of(frozenOverdue));
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var res = fineService.revertSettlement(4L);
+
+        assertThat(res.outcome()).isEqualTo("REVERTED_RETURNED_DATE");
+        assertThat(frozenOverdue.getReturnedDate()).isNull();
+        verify(integrationGateway, never()).unlockCard(any());
+    }
+
+    @Test
+    void revertSettlementShouldDeleteNewLostFineForNonOverdueBookAndUnlockCard_M1() {
+        Fine lostOnTime = Fine.builder()
+                .id(9L).loanId(1L).patronId(2L).cardNumber("PDR-2026-0001")
+                .dueDate(LocalDate.now().plusDays(5)).returnedDate(LocalDate.now())
+                .daysLate(0).dailyRate(5_000L).replacementFee(150_000L).amount(150_000L)
+                .fineType(FineType.LOST_BOOK).status(FineStatus.UNPAID)
+                .build();
+        when(fineRepository.findByLoanId(1L)).thenReturn(Optional.of(lostOnTime));
+        when(fineRepository.countByPatronIdAndStatus(2L, FineStatus.UNPAID)).thenReturn(0L);
+
+        var res = fineService.revertSettlement(1L);
+
+        assertThat(res.outcome()).isEqualTo("DELETED_NEW_FINE");
+        assertThat(res.cardUnlocked()).isTrue();
+        verify(fineRepository).delete(lostOnTime);
+        verify(integrationGateway).unlockCard("PDR-2026-0001");
+    }
+
+    @Test
+    void waiveFineShouldNotUnlockCardWhenDbCommitFails_M5() {
+        FineService serviceWithFailingCommit = new FineService(
+                fineRepository,
+                paymentTransactionRepository,
+                jobExecutionLogRepository,
+                new FineCalculator(new FineProperties()),
+                integrationGateway,
+                new org.springframework.transaction.support.TransactionOperations() {
+                    @Override
+                    public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
+                        throw new RuntimeException("Simulated waive commit failure");
+                    }
+                }
+        );
+
+        UserPrincipal librarian = new UserPrincipal(1L, "librarian", RoleName.LIBRARIAN, null);
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+                librarian, null, List.of(new SimpleGrantedAuthority("ROLE_LIBRARIAN")));
+
+        assertThatThrownBy(() -> serviceWithFailingCommit.waiveFine(1L, new WaiveFineRequest("Goodwill"), auth))
+                .isInstanceOf(RuntimeException.class);
+
+        verify(integrationGateway, never()).unlockCard(any());
+    }
 }

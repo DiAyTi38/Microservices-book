@@ -1,6 +1,7 @@
 package com.pandora.fine.service;
 
 import com.pandora.fine.config.FineProperties;
+import com.pandora.fine.dto.response.FinePolicyResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -12,6 +13,16 @@ import java.time.temporal.ChronoUnit;
 public class FineCalculator {
 
     private final FineProperties properties;
+
+    public FinePolicyResponse getPolicy() {
+        return new FinePolicyResponse(
+                properties.getGracePeriodDays(),
+                properties.getCardLockThresholdDays(),
+                properties.getDailyRate(),
+                properties.getMaxFineDays(),
+                properties.getMaxFineCap()
+        );
+    }
 
     public CalculationResult calculate(LocalDate dueDate, LocalDate referenceDate) {
         long rawDaysLate = ChronoUnit.DAYS.between(dueDate, referenceDate);
