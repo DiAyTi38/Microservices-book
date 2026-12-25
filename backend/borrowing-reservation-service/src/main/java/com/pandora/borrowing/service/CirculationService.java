@@ -18,8 +18,8 @@ import com.pandora.borrowing.dto.response.ReportLostResponse;
 import com.pandora.borrowing.exception.BusinessException;
 import com.pandora.borrowing.repository.LoanRepository;
 import com.pandora.borrowing.security.AuthenticatedPrincipal;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -30,13 +30,47 @@ import java.time.OffsetDateTime;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class CirculationService {
 
     private final LoanRepository loanRepository;
     private final DownstreamGateway downstreamGateway;
     private final LoanStateCalculator loanStateCalculator;
     private final Clock clock;
+    private final CheckoutPersistenceService checkoutPersistenceService;
+    private final CompensationOutboxService compensationOutboxService;
+
+    @Autowired
+    public CirculationService(
+            LoanRepository loanRepository,
+            DownstreamGateway downstreamGateway,
+            LoanStateCalculator loanStateCalculator,
+            Clock clock,
+            CheckoutPersistenceService checkoutPersistenceService,
+            CompensationOutboxService compensationOutboxService
+    ) {
+        this.loanRepository = loanRepository;
+        this.downstreamGateway = downstreamGateway;
+        this.loanStateCalculator = loanStateCalculator;
+        this.clock = clock;
+        this.checkoutPersistenceService = checkoutPersistenceService;
+        this.compensationOutboxService = compensationOutboxService;
+    }
+
+    public CirculationService(
+            LoanRepository loanRepository,
+            DownstreamGateway downstreamGateway,
+            LoanStateCalculator loanStateCalculator,
+            Clock clock
+    ) {
+        this(
+                loanRepository,
+                downstreamGateway,
+                loanStateCalculator,
+                clock,
+                new CheckoutPersistenceService(loanRepository),
+                null
+        );
+    }
 
     /**
      * Circulation Desk Check-out (1 physical copy per request).
@@ -70,15 +104,16 @@ public class CirculationService {
             );
         }
 
-        // 2b. Real-time local guard in S3: block checkout if patron has any active loan overdue >= 4 days (beyond 3-day grace)
-        LocalDate overdueCutoff = LocalDate.now(clock).minusDays(BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS);
+        // 2b. Real-time local guard in S3 using S4's canonical threshold (M4 / H4)
+        int cardLockThresholdDays = loanStateCalculator.getCardLockThresholdDays();
+        LocalDate overdueCutoff = LocalDate.now(clock).minusDays(cardLockThresholdDays);
         if (loanRepository.existsByPatronIdAndStatusAndDueDateLessThanEqual(
                 card.patronId(), LoanStatus.ACTIVE, overdueCutoff)) {
             throw new BusinessException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     "OVERDUE_LOAN_EXISTS",
                     "Patron has an active loan overdue by at least "
-                            + BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS
+                            + cardLockThresholdDays
                             + " days and cannot borrow additional books"
             );
         }
@@ -149,7 +184,13 @@ public class CirculationService {
 
         Loan saved;
         try {
-            saved = loanRepository.saveAndFlush(loan);
+            // Re-check 5-book quota & overdue guard under per-patron PostgreSQL advisory lock (M3)
+            saved = checkoutPersistenceService.persistLoanUnderPatronLock(loan, overdueCutoff, cardLockThresholdDays);
+        } catch (BusinessException ex) {
+            log.warn("Checkout guard failed under patron lock for copy {} ({}); rolling back copy status in S2",
+                    copyBarcode, ex.getErrorCode());
+            compensateCopyStatus(copyBarcode, BorrowingConstants.COPY_STATUS_BORROWED, BorrowingConstants.COPY_STATUS_AVAILABLE);
+            throw ex;
         } catch (DataIntegrityViolationException ex) {
             log.error("Integrity violation persisting loan for copy {}; rolling back copy status in S2", copyBarcode, ex);
             compensateCopyStatus(copyBarcode, BorrowingConstants.COPY_STATUS_BORROWED, BorrowingConstants.COPY_STATUS_AVAILABLE);
@@ -208,9 +249,10 @@ public class CirculationService {
                 BorrowingConstants.COPY_STATUS_AVAILABLE
         );
 
-        // 2. Settle fine immediately in S4 if past 3-day grace period (daysLate >= 4); compensate S2 if S4 fails
+        // 2. Always delegate late returns (daysLate > 0) to S4 as single source of truth for fine rules (M4);
+        //    compensate S2 if S4 fails. S4 returns NO_FINE if still within its configured grace period.
         SettleReturnResponse fineSettlement = null;
-        if (daysLate >= BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS) {
+        if (daysLate > 0L) {
             SettleReturnRequest settleRequest = new SettleReturnRequest(
                     loan.getId(),
                     loan.getPatronId(),
@@ -232,7 +274,9 @@ public class CirculationService {
             }
         }
 
-        // 3. Close loan in DB; compensate S2 back to BORROWED if DB update fails
+        boolean fineIncurred = isFineSettled(fineSettlement);
+
+        // 3. Close loan in DB; compensate BOTH S4 settlement (M1) and S2 copy status (M2) if DB update fails
         loan.setStatus(LoanStatus.RETURNED);
         loan.setReturnedAt(returnedAt);
 
@@ -240,13 +284,16 @@ public class CirculationService {
         try {
             saved = loanRepository.saveAndFlush(loan);
         } catch (RuntimeException ex) {
-            log.error("Failed updating loan {} to RETURNED; rolling back copy {} status to BORROWED in S2",
+            log.error("Failed updating loan {} to RETURNED; rolling back S4 settlement (if any) and copy {} status to BORROWED in S2",
                     loan.getId(), copyBarcode, ex);
+            if (fineIncurred) {
+                compensateFineSettlement(loan.getId());
+            }
             compensateCopyStatus(copyBarcode, BorrowingConstants.COPY_STATUS_AVAILABLE, BorrowingConstants.COPY_STATUS_BORROWED);
             throw new BusinessException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
                     "CHECKIN_FAILED",
-                    "Failed to finalize loan return; physical copy status has been rolled back"
+                    "Failed to finalize loan return; downstream statuses have been rolled back"
             );
         }
 
@@ -255,8 +302,8 @@ public class CirculationService {
                 loanResponse,
                 daysLate,
                 stateBeforeReturn,
-                fineSettlement != null,
-                fineSettlement
+                fineIncurred,
+                fineIncurred ? fineSettlement : null
         );
     }
 
@@ -331,7 +378,8 @@ public class CirculationService {
             throw ex;
         }
 
-        // 3. Close loan in S3 as LOST with returnedAt = closedAt; compensate S2 back to BORROWED if DB fails
+        // 3. Close loan in S3 as LOST with returnedAt = closedAt; compensate S4 (M1) and S2 (M2) if DB fails
+        boolean fineSettled = isFineSettled(fineSettlement);
         loan.setStatus(LoanStatus.LOST);
         loan.setReturnedAt(closedAt);
 
@@ -339,18 +387,21 @@ public class CirculationService {
         try {
             saved = loanRepository.saveAndFlush(loan);
         } catch (RuntimeException ex) {
-            log.error("Failed updating loan {} to LOST; rolling back copy {} status to BORROWED in S2",
+            log.error("Failed updating loan {} to LOST; rolling back S4 settlement (if any) and copy {} status to BORROWED in S2",
                     loan.getId(), copyBarcode, ex);
+            if (fineSettled) {
+                compensateFineSettlement(loan.getId());
+            }
             compensateCopyStatus(copyBarcode, BorrowingConstants.COPY_STATUS_LOST, BorrowingConstants.COPY_STATUS_BORROWED);
             throw new BusinessException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
                     "LOST_REPORT_FAILED",
-                    "Failed to finalize lost-book report; physical copy status has been rolled back"
+                    "Failed to finalize lost-book report; downstream statuses have been rolled back"
             );
         }
 
         long totalFineAmount = fineSettlement != null ? fineSettlement.amount() : (overdueAmount + replacementFee);
-        boolean fineIncurred = fineSettlement != null && fineSettlement.fineId() != null && totalFineAmount > 0L;
+        boolean fineIncurred = fineSettled && totalFineAmount > 0L;
 
         LoanResponse loanResponse = loanStateCalculator.toLoanResponse(saved, lostDate);
         return new ReportLostResponse(
@@ -361,16 +412,42 @@ public class CirculationService {
                 replacementFee,
                 totalFineAmount,
                 fineIncurred,
-                fineSettlement
+                fineIncurred ? fineSettlement : null
         );
+    }
+
+    private boolean isFineSettled(SettleReturnResponse settlement) {
+        return settlement != null
+                && settlement.fineId() != null
+                && !"NO_FINE".equalsIgnoreCase(settlement.status());
     }
 
     private void compensateCopyStatus(String copyBarcode, String expectedCurrentStatus, String targetStatus) {
         try {
             downstreamGateway.updateCopyStatus(copyBarcode, expectedCurrentStatus, targetStatus);
         } catch (Exception rollbackEx) {
-            log.error("CRITICAL: Compensating rollback failed for copy {} ({} -> {}): {}",
+            log.error("CRITICAL: Immediate copy rollback failed for copy {} ({} -> {}): {}",
                     copyBarcode, expectedCurrentStatus, targetStatus, rollbackEx.getMessage(), rollbackEx);
+            if (compensationOutboxService != null) {
+                compensationOutboxService.enqueueCopyRollback(
+                        copyBarcode,
+                        expectedCurrentStatus,
+                        targetStatus,
+                        rollbackEx.getMessage()
+                );
+            }
+        }
+    }
+
+    private void compensateFineSettlement(Long loanId) {
+        try {
+            downstreamGateway.revertFineSettlement(loanId);
+        } catch (Exception rollbackEx) {
+            log.error("CRITICAL: Immediate fine settlement revert failed for loan {}: {}",
+                    loanId, rollbackEx.getMessage(), rollbackEx);
+            if (compensationOutboxService != null) {
+                compensationOutboxService.enqueueFineRevert(loanId, rollbackEx.getMessage());
+            }
         }
     }
 }

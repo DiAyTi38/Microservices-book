@@ -13,6 +13,7 @@ import com.pandora.borrowing.security.InternalApiKeyFilter;
 import com.pandora.borrowing.security.JwtAuthenticationFilter;
 import com.pandora.borrowing.security.JwtService;
 import com.pandora.borrowing.service.CirculationService;
+import com.pandora.borrowing.service.CompensationOutboxService;
 import com.pandora.borrowing.service.LoanQueryAndRenewService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -63,6 +64,9 @@ class SecurityAndControllerWebMvcTest {
 
     @MockitoBean
     private CirculationService circulationService;
+
+    @MockitoBean
+    private CompensationOutboxService compensationOutboxService;
 
     @MockitoBean
     private LoanQueryAndRenewService loanQueryAndRenewService;
@@ -208,6 +212,29 @@ class SecurityAndControllerWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.loan.status").value("LOST"))
                 .andExpect(jsonPath("$.totalFineAmount").value(195000));
+    }
+
+    @Test
+    void compensationEndpointsRequireLibrarianOrAdmin_M2() throws Exception {
+        String readerJwt = buildJwt("reader1", 2L, "READER", "PDR-2026-0001");
+        String librarianJwt = buildJwt("librarian", 1L, "LIBRARIAN", null);
+
+        mockMvc.perform(get("/api/circulation/compensations")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + readerJwt))
+                .andExpect(status().isForbidden());
+
+        when(compensationOutboxService.listUnresolvedTasks()).thenReturn(List.of());
+        when(compensationOutboxService.retryAllUnresolvedNow()).thenReturn(2);
+
+        mockMvc.perform(get("/api/circulation/compensations")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + librarianJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+
+        mockMvc.perform(post("/api/circulation/compensations/retry")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + librarianJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(2));
     }
 
     private String buildJwt(String sub, Long userId, String role, String cardNumber) {

@@ -19,12 +19,12 @@ import com.pandora.fine.repository.FineRepository;
 import com.pandora.fine.repository.PaymentTransactionItemRepository;
 import com.pandora.fine.repository.PaymentTransactionRepository;
 import com.pandora.fine.security.UserPrincipal;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -40,7 +41,6 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PaymentService {
 
     private static final DateTimeFormatter REF_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
@@ -49,55 +49,101 @@ public class PaymentService {
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final PaymentTransactionItemRepository paymentTransactionItemRepository;
     private final FineIntegrationGateway integrationGateway;
+    private final TransactionOperations transactionOperations;
+
+    @Autowired
+    public PaymentService(
+            FineRepository fineRepository,
+            PaymentTransactionRepository paymentTransactionRepository,
+            PaymentTransactionItemRepository paymentTransactionItemRepository,
+            FineIntegrationGateway integrationGateway,
+            TransactionOperations transactionOperations
+    ) {
+        this.fineRepository = fineRepository;
+        this.paymentTransactionRepository = paymentTransactionRepository;
+        this.paymentTransactionItemRepository = paymentTransactionItemRepository;
+        this.integrationGateway = integrationGateway;
+        this.transactionOperations = transactionOperations != null
+                ? transactionOperations
+                : TransactionOperations.withoutTransaction();
+    }
+
+    public PaymentService(
+            FineRepository fineRepository,
+            PaymentTransactionRepository paymentTransactionRepository,
+            PaymentTransactionItemRepository paymentTransactionItemRepository,
+            FineIntegrationGateway integrationGateway
+    ) {
+        this(fineRepository, paymentTransactionRepository, paymentTransactionItemRepository,
+                integrationGateway, TransactionOperations.withoutTransaction());
+    }
 
     /**
-     * Collects single fine payment and safely unlocks the patron's card only when all unpaid fines are cleared.
+     * Collects single fine payment and safely unlocks the patron's card only AFTER the DB transaction commits (M5).
      * Per BACKEND_ALIGNMENT.md Section 8.2 & 8.3:
      * - Never rolls back a completed payment if S1 returns 422 CARD_EXPIRED_CANNOT_ACTIVATE or is unavailable.
-     * - Dispatches PAYMENT_RECEIPT to S5 on a best-effort basis.
+     * - Never unlocks card or dispatches receipt email if the DB transaction fails to commit.
+     * - Dispatches PAYMENT_RECEIPT to S5 on a best-effort basis after commit.
      */
-    @Transactional
     public PayFineResponse payFine(Long fineId, PayFineRequest request, Authentication authentication) {
-        Fine fine = fineRepository.findById(fineId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
-                        "Fine not found with id: " + fineId));
-
-        validatePayableFine(fine);
-
-        String referenceCode = resolveReferenceCode(request.paymentMethod(), request.referenceCode());
-        if (paymentTransactionRepository.findByReferenceCode(referenceCode).isPresent()) {
-            throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_PAYMENT_REFERENCE",
-                    "Payment reference code already exists: " + referenceCode);
-        }
-
         String cashierUsername = extractCashierUsername(authentication);
-        OffsetDateTime paidAt = TimeConstants.now();
+        String referenceCode = resolveReferenceCode(request.paymentMethod(), request.referenceCode());
 
-        fine.setStatus(FineStatus.PAID);
-        fineRepository.save(fine);
+        CommittedPayment committed = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Fine fine = fineRepository.findById(fineId)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
+                            "Fine not found with id: " + fineId));
 
-        PaymentTransaction tx = PaymentTransaction.builder()
-                .fine(fine)
-                .patronId(fine.getPatronId())
-                .cardNumber(fine.getCardNumber())
-                .amountPaid(fine.getAmount())
-                .paymentMethod(request.paymentMethod())
-                .referenceCode(referenceCode)
-                .cashierUsername(cashierUsername)
-                .paidAt(paidAt)
-                .build();
-        PaymentTransaction savedTx = paymentTransactionRepository.save(tx);
+            validatePayableFine(fine);
 
-        paymentTransactionItemRepository.save(PaymentTransactionItem.builder()
-                .transaction(savedTx)
-                .fine(fine)
-                .amountPaid(fine.getAmount())
-                .build());
+            if (paymentTransactionRepository.findByReferenceCode(referenceCode).isPresent()) {
+                throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_PAYMENT_REFERENCE",
+                        "Payment reference code already exists: " + referenceCode);
+            }
 
-        UnlockResult unlock = evaluateAndUnlockCard(fine.getPatronId(), fine.getCardNumber(), savedTx.getId());
+            OffsetDateTime paidAt = TimeConstants.now();
 
-        sendPaymentReceiptBestEffort(List.of(fine), savedTx, unlock.cardUnlocked(), unlock.unlockNote());
+            fine.setStatus(FineStatus.PAID);
+            fineRepository.save(fine);
 
+            PaymentTransaction tx = PaymentTransaction.builder()
+                    .fine(fine)
+                    .patronId(fine.getPatronId())
+                    .cardNumber(fine.getCardNumber())
+                    .amountPaid(fine.getAmount())
+                    .paymentMethod(request.paymentMethod())
+                    .referenceCode(referenceCode)
+                    .cashierUsername(cashierUsername)
+                    .paidAt(paidAt)
+                    .build();
+            PaymentTransaction savedTx = paymentTransactionRepository.save(tx);
+
+            paymentTransactionItemRepository.save(PaymentTransactionItem.builder()
+                    .transaction(savedTx)
+                    .fine(fine)
+                    .amountPaid(fine.getAmount())
+                    .build());
+
+            long remainingUnpaidCount = fineRepository.countByPatronIdAndStatus(fine.getPatronId(), FineStatus.UNPAID);
+            return new CommittedPayment(
+                    savedTx,
+                    List.of(fine),
+                    fine.getPatronId(),
+                    fine.getCardNumber(),
+                    remainingUnpaidCount
+            );
+        }));
+
+        // External HTTP calls strictly execute AFTER DB commit completes (M5)
+        UnlockResult unlock = performCardUnlockAfterCommit(
+                committed.cardNumber(),
+                committed.tx().getId(),
+                committed.remainingUnpaidCount()
+        );
+        sendPaymentReceiptBestEffort(committed.fines(), committed.tx(), unlock.cardUnlocked(), unlock.unlockNote());
+
+        Fine fine = committed.fines().get(0);
+        PaymentTransaction savedTx = committed.tx();
         return new PayFineResponse(
                 savedTx.getId(),
                 fine.getId(),
@@ -118,9 +164,8 @@ public class PaymentService {
 
     /**
      * Atomically collects multiple fines for the same patron in ONE payment transaction and ONE referenceCode.
-     * Prevents partial payment failures when paying multiple fines with a single VietQR bank transfer or cash receipt.
+     * External HTTP calls (S1 card unlock, S5 receipt email) run strictly after DB commit (M5).
      */
-    @Transactional
     public PayBatchFinesResponse payBatchFines(PayBatchFinesRequest request, Authentication authentication) {
         Set<Long> uniqueFineIds = new LinkedHashSet<>(request.fineIds());
         if (uniqueFineIds.isEmpty()) {
@@ -128,78 +173,90 @@ public class PaymentService {
                     "At least one fine ID is required for batch payment");
         }
 
-        Map<Long, Fine> loadedById = fineRepository.findAllById(uniqueFineIds).stream()
-                .collect(Collectors.toMap(Fine::getId, Function.identity()));
-
-        List<Fine> fines = new ArrayList<>(uniqueFineIds.size());
-        for (Long fineId : uniqueFineIds) {
-            Fine fine = loadedById.get(fineId);
-            if (fine == null) {
-                throw new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
-                        "Fine not found with id: " + fineId);
-            }
-            fines.add(fine);
-        }
-
-        Long patronId = fines.get(0).getPatronId();
-        String cardNumber = fines.get(0).getCardNumber();
-        long totalAmount = 0L;
-
-        // Validate EVERY fine before mutating any row so batch payment is strictly all-or-nothing
-        for (Fine fine : fines) {
-            if (!patronId.equals(fine.getPatronId())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "MIXED_PATRON_FINES",
-                        "All fines in a batch payment must belong to the same patron");
-            }
-            validatePayableFine(fine);
-            totalAmount += fine.getAmount();
-        }
-
-        String referenceCode = resolveReferenceCode(request.paymentMethod(), request.referenceCode());
-        if (paymentTransactionRepository.findByReferenceCode(referenceCode).isPresent()) {
-            throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_PAYMENT_REFERENCE",
-                    "Payment reference code already exists: " + referenceCode);
-        }
-
         String cashierUsername = extractCashierUsername(authentication);
-        OffsetDateTime paidAt = TimeConstants.now();
+        String referenceCode = resolveReferenceCode(request.paymentMethod(), request.referenceCode());
 
-        for (Fine fine : fines) {
-            fine.setStatus(FineStatus.PAID);
-        }
-        fineRepository.saveAll(fines);
+        CommittedPayment committed = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Map<Long, Fine> loadedById = fineRepository.findAllById(uniqueFineIds).stream()
+                    .collect(Collectors.toMap(Fine::getId, Function.identity()));
 
-        PaymentTransaction tx = PaymentTransaction.builder()
-                .fine(fines.size() == 1 ? fines.get(0) : null)
-                .patronId(patronId)
-                .cardNumber(cardNumber)
-                .amountPaid(totalAmount)
-                .paymentMethod(request.paymentMethod())
-                .referenceCode(referenceCode)
-                .cashierUsername(cashierUsername)
-                .paidAt(paidAt)
-                .build();
-        PaymentTransaction savedTx = paymentTransactionRepository.save(tx);
+            List<Fine> fines = new ArrayList<>(uniqueFineIds.size());
+            for (Long fineId : uniqueFineIds) {
+                Fine fine = loadedById.get(fineId);
+                if (fine == null) {
+                    throw new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
+                            "Fine not found with id: " + fineId);
+                }
+                fines.add(fine);
+            }
 
-        List<PaymentTransactionItem> items = fines.stream()
-                .map(fine -> PaymentTransactionItem.builder()
-                        .transaction(savedTx)
-                        .fine(fine)
-                        .amountPaid(fine.getAmount())
-                        .build())
-                .toList();
-        paymentTransactionItemRepository.saveAll(items);
+            Long patronId = fines.get(0).getPatronId();
+            String cardNumber = fines.get(0).getCardNumber();
+            long totalAmount = 0L;
 
-        UnlockResult unlock = evaluateAndUnlockCard(patronId, cardNumber, savedTx.getId());
+            // Validate EVERY fine before mutating any row so batch payment is strictly all-or-nothing
+            for (Fine fine : fines) {
+                if (!patronId.equals(fine.getPatronId())) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "MIXED_PATRON_FINES",
+                            "All fines in a batch payment must belong to the same patron");
+                }
+                validatePayableFine(fine);
+                totalAmount += fine.getAmount();
+            }
 
-        sendPaymentReceiptBestEffort(fines, savedTx, unlock.cardUnlocked(), unlock.unlockNote());
+            if (paymentTransactionRepository.findByReferenceCode(referenceCode).isPresent()) {
+                throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_PAYMENT_REFERENCE",
+                        "Payment reference code already exists: " + referenceCode);
+            }
 
+            OffsetDateTime paidAt = TimeConstants.now();
+
+            for (Fine fine : fines) {
+                fine.setStatus(FineStatus.PAID);
+            }
+            fineRepository.saveAll(fines);
+
+            PaymentTransaction tx = PaymentTransaction.builder()
+                    .fine(fines.size() == 1 ? fines.get(0) : null)
+                    .patronId(patronId)
+                    .cardNumber(cardNumber)
+                    .amountPaid(totalAmount)
+                    .paymentMethod(request.paymentMethod())
+                    .referenceCode(referenceCode)
+                    .cashierUsername(cashierUsername)
+                    .paidAt(paidAt)
+                    .build();
+            PaymentTransaction savedTx = paymentTransactionRepository.save(tx);
+
+            List<PaymentTransactionItem> items = fines.stream()
+                    .map(fine -> PaymentTransactionItem.builder()
+                            .transaction(savedTx)
+                            .fine(fine)
+                            .amountPaid(fine.getAmount())
+                            .build())
+                    .toList();
+            paymentTransactionItemRepository.saveAll(items);
+
+            long remainingUnpaidCount = fineRepository.countByPatronIdAndStatus(patronId, FineStatus.UNPAID);
+            return new CommittedPayment(savedTx, fines, patronId, cardNumber, remainingUnpaidCount);
+        }));
+
+        // External HTTP calls strictly execute AFTER DB commit completes (M5)
+        UnlockResult unlock = performCardUnlockAfterCommit(
+                committed.cardNumber(),
+                committed.tx().getId(),
+                committed.remainingUnpaidCount()
+        );
+        sendPaymentReceiptBestEffort(committed.fines(), committed.tx(), unlock.cardUnlocked(), unlock.unlockNote());
+
+        PaymentTransaction savedTx = committed.tx();
+        List<Fine> fines = committed.fines();
         return new PayBatchFinesResponse(
                 savedTx.getId(),
                 fines.stream().map(Fine::getId).toList(),
                 fines.stream().map(Fine::getLoanId).toList(),
-                patronId,
-                cardNumber,
+                committed.patronId(),
+                committed.cardNumber(),
                 savedTx.getAmountPaid(),
                 fines.size(),
                 savedTx.getPaymentMethod(),
@@ -223,8 +280,7 @@ public class PaymentService {
         }
     }
 
-    private UnlockResult evaluateAndUnlockCard(Long patronId, String cardNumber, Long txId) {
-        long remainingUnpaidCount = fineRepository.countByPatronIdAndStatus(patronId, FineStatus.UNPAID);
+    private UnlockResult performCardUnlockAfterCommit(String cardNumber, Long txId, long remainingUnpaidCount) {
         boolean cardUnlocked = false;
         String unlockNote = null;
 
@@ -310,6 +366,15 @@ public class PaymentService {
             return principal.username();
         }
         return authentication != null ? authentication.getName() : "system";
+    }
+
+    private record CommittedPayment(
+            PaymentTransaction tx,
+            List<Fine> fines,
+            Long patronId,
+            String cardNumber,
+            long remainingUnpaidCount
+    ) {
     }
 
     private record UnlockResult(long remainingUnpaidCount, boolean cardUnlocked, String unlockNote) {

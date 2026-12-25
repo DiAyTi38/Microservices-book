@@ -19,6 +19,13 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
 
     long countByPatronIdAndStatus(Long patronId, LoanStatus status);
 
+    /**
+     * Transaction-scoped PostgreSQL advisory lock per patronId to serialize concurrent checkouts
+     * and enforce the 5-book active loan quota without holding locks across remote HTTP calls (M3).
+     */
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(CAST(:patronId AS BIGINT))", nativeQuery = true)
+    Integer acquirePatronCheckoutLock(@Param("patronId") Long patronId);
+
     boolean existsByPatronIdAndBookIdAndStatus(Long patronId, Long bookId, LoanStatus status);
 
     boolean existsByCopyBarcodeAndStatus(String copyBarcode, LoanStatus status);

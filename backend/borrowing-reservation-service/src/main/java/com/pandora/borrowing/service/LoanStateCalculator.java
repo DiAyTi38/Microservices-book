@@ -1,11 +1,13 @@
 package com.pandora.borrowing.service;
 
+import com.pandora.borrowing.client.dto.FinePolicyResponse;
 import com.pandora.borrowing.config.TimeConfig;
 import com.pandora.borrowing.domain.entity.Loan;
 import com.pandora.borrowing.domain.enums.LoanEffectiveState;
 import com.pandora.borrowing.domain.enums.LoanStatus;
 import com.pandora.borrowing.dto.response.LoanFeedItemResponse;
 import com.pandora.borrowing.dto.response.LoanResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -13,6 +15,23 @@ import java.time.temporal.ChronoUnit;
 
 @Component
 public class LoanStateCalculator {
+
+    private final FinePolicyProvider finePolicyProvider;
+
+    @Autowired
+    public LoanStateCalculator(FinePolicyProvider finePolicyProvider) {
+        this.finePolicyProvider = finePolicyProvider != null
+                ? finePolicyProvider
+                : FinePolicyProvider.defaultStatic();
+    }
+
+    public LoanStateCalculator() {
+        this(FinePolicyProvider.defaultStatic());
+    }
+
+    public int getCardLockThresholdDays() {
+        return finePolicyProvider.getPolicy().cardLockThresholdDays();
+    }
 
     public long calculateDaysLate(LocalDate dueDate, LocalDate referenceDate) {
         long diff = ChronoUnit.DAYS.between(dueDate, referenceDate);
@@ -23,7 +42,8 @@ public class LoanStateCalculator {
         if (daysLate <= 0L) {
             return LoanEffectiveState.ON_TIME;
         }
-        if (daysLate <= BorrowingConstants.GRACE_PERIOD_DAYS) {
+        FinePolicyResponse policy = finePolicyProvider.getPolicy();
+        if (daysLate <= policy.gracePeriodDays()) {
             return LoanEffectiveState.GRACE;
         }
         return LoanEffectiveState.OVERDUE;
@@ -40,11 +60,13 @@ public class LoanStateCalculator {
     }
 
     public long calculateEstimatedFine(long daysLate) {
-        if (daysLate < BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS) {
+        FinePolicyResponse policy = finePolicyProvider.getPolicy();
+        if (daysLate <= policy.gracePeriodDays()) {
             return 0L;
         }
-        long billableDays = Math.min(daysLate, BorrowingConstants.MAX_FINE_DAYS);
-        return billableDays * BorrowingConstants.DAILY_FINE_RATE;
+        long billableDays = Math.min(daysLate, policy.maxFineDays());
+        long uncapped = billableDays * policy.dailyRate();
+        return Math.min(uncapped, policy.maxFineCap());
     }
 
     public boolean isEligibleForRenewByLoanState(Loan loan, LocalDate today) {

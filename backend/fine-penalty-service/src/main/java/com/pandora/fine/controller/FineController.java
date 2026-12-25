@@ -10,7 +10,9 @@ import com.pandora.fine.dto.request.WaiveFineRequest;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
 import com.pandora.fine.dto.response.CalculateFineResponse;
 import com.pandora.fine.dto.response.DashboardStatsResponse;
+import com.pandora.fine.dto.response.FinePolicyResponse;
 import com.pandora.fine.dto.response.FineResponse;
+import com.pandora.fine.dto.response.RevertSettlementResponse;
 import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
 import com.pandora.fine.dto.response.WaiveFineResponse;
@@ -43,6 +45,12 @@ public class FineController {
 
     private final FineService fineService;
 
+    @GetMapping("/policy")
+    @Operation(summary = "Get active fine policy parameters (single source of truth for S3 & UI)")
+    public FinePolicyResponse getPolicy() {
+        return fineService.getPolicy();
+    }
+
     @PostMapping("/calculate")
     @Operation(summary = "Preview overdue fine calculation (3-day grace, 5,000 VND/day, 90-day cap)")
     public CalculateFineResponse calculateFine(@Valid @RequestBody CalculateFineRequest request) {
@@ -59,6 +67,12 @@ public class FineController {
     @Operation(summary = "Synchronously settle overdue fine + replacement fee when a book is reported LOST (S3 -> S4)")
     public SettleReturnResponse settleLost(@Valid @RequestBody SettleLostRequest request) {
         return fineService.settleLost(request);
+    }
+
+    @PostMapping("/revert-settlement/{loanId}")
+    @Operation(summary = "Internal saga compensation (S3 -> S4): revert uncommitted check-in/report-lost fine settlement")
+    public RevertSettlementResponse revertSettlement(@PathVariable Long loanId) {
+        return fineService.revertSettlement(loanId);
     }
 
     @GetMapping("/patron/{patronId}")

@@ -24,6 +24,8 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   COPY_STATUS_CONFLICT: 'Trạng thái bản sao vừa thay đổi bởi thao tác khác, vui lòng tải lại.',
   COPY_CURRENTLY_BORROWED: 'Không thể đổi trạng thái thủ công bản sao đang được mượn; hãy dùng Quầy Lưu Hành.',
   FORBIDDEN_COPY_TRANSITION: 'Chỉ hệ thống mượn trả mới được chuyển trạng thái vào/ra Đang mượn (BORROWED).',
+  HELD_STATUS_NOT_SUPPORTED:
+    'Trạng thái Tạm giữ (HELD) không được hỗ trợ ở phiên bản hiện tại (chưa mở đặt giữ chỗ); hãy chọn Sẵn sàng, Bảo trì hoặc Báo mất.',
   MAX_ACTIVE_LOANS_REACHED: 'Bạn đọc đã đạt hạn ngạch tối đa 5 cuốn sách đang mượn.',
   OVERDUE_LOAN_EXISTS: 'Bạn đọc đang có sách quá hạn (từ 4 ngày trở lên) chưa trả nên tạm không thể mượn thêm hoặc gia hạn.',
   UNPAID_FINE_EXISTS: 'Bạn đọc còn khoản tiền phạt chưa thanh toán nên không thể mượn hoặc gia hạn.',

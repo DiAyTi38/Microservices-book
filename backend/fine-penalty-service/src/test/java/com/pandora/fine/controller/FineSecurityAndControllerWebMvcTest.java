@@ -2,9 +2,11 @@ package com.pandora.fine.controller;
 
 import com.pandora.fine.config.SecurityConfig;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
+import com.pandora.fine.dto.response.FinePolicyResponse;
 import com.pandora.fine.dto.response.JobExecutionLogResponse;
 import com.pandora.fine.dto.response.PayBatchFinesResponse;
 import com.pandora.fine.dto.response.PayFineResponse;
+import com.pandora.fine.dto.response.RevertSettlementResponse;
 import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
 import com.pandora.fine.enums.FineStatus;
@@ -279,5 +281,30 @@ class FineSecurityAndControllerWebMvcTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.validationErrors.fineIds").exists());
+    }
+
+    @Test
+    void shouldExposeFinePolicyAndRestrictRevertSettlementToInternal_M1_M4() throws Exception {
+        String librarianJwt = generateJwt(1L, "librarian", "LIBRARIAN", null);
+        when(fineService.getPolicy()).thenReturn(new FinePolicyResponse(3, 4, 5_000L, 90, 450_000L));
+
+        mockMvc.perform(get("/api/fines/policy")
+                        .header(InternalApiKeyFilter.INTERNAL_SECRET_HEADER, INTERNAL_SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gracePeriodDays").value(3))
+                .andExpect(jsonPath("$.dailyRate").value(5000));
+
+        mockMvc.perform(post("/api/fines/revert-settlement/4")
+                        .header("Authorization", "Bearer " + librarianJwt))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        when(fineService.revertSettlement(4L))
+                .thenReturn(new RevertSettlementResponse(4L, 1L, "REVERTED_RETURNED_DATE", false));
+
+        mockMvc.perform(post("/api/fines/revert-settlement/4")
+                        .header(InternalApiKeyFilter.INTERNAL_SECRET_HEADER, INTERNAL_SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("REVERTED_RETURNED_DATE"));
     }
 }

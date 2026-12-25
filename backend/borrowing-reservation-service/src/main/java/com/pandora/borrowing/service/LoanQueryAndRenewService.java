@@ -77,15 +77,16 @@ public class LoanQueryAndRenewService {
             );
         }
 
-        // Condition 4b: Block renewal if patron has any other active loan overdue >= 4 days (beyond 3-day grace)
-        LocalDate overdueCutoff = today.minusDays(BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS);
+        // Condition 4b: Block renewal if patron has any other active loan overdue >= S4's threshold (M4 / H4)
+        int cardLockThresholdDays = loanStateCalculator.getCardLockThresholdDays();
+        LocalDate overdueCutoff = today.minusDays(cardLockThresholdDays);
         if (loanRepository.existsByPatronIdAndStatusAndDueDateLessThanEqual(
                 loan.getPatronId(), LoanStatus.ACTIVE, overdueCutoff)) {
             throw new BusinessException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     "OVERDUE_LOAN_EXISTS",
                     "Cannot renew while patron has an active loan overdue by at least "
-                            + BorrowingConstants.CARD_LOCK_THRESHOLD_DAYS + " days"
+                            + cardLockThresholdDays + " days"
             );
         }
 

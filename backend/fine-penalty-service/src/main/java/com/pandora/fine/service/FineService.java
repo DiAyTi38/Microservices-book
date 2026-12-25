@@ -9,8 +9,10 @@ import com.pandora.fine.dto.request.WaiveFineRequest;
 import com.pandora.fine.dto.response.BatchPatronSummaryResponse;
 import com.pandora.fine.dto.response.CalculateFineResponse;
 import com.pandora.fine.dto.response.DashboardStatsResponse;
+import com.pandora.fine.dto.response.FinePolicyResponse;
 import com.pandora.fine.dto.response.FineResponse;
 import com.pandora.fine.dto.response.JobExecutionLogResponse;
+import com.pandora.fine.dto.response.RevertSettlementResponse;
 import com.pandora.fine.dto.response.SettleReturnResponse;
 import com.pandora.fine.dto.response.UnpaidSummaryResponse;
 import com.pandora.fine.dto.response.WaiveFineResponse;
@@ -25,24 +27,25 @@ import com.pandora.fine.repository.FineRepository;
 import com.pandora.fine.repository.JobExecutionLogRepository;
 import com.pandora.fine.repository.PaymentTransactionRepository;
 import com.pandora.fine.security.UserPrincipal;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class FineService {
 
     private final FineRepository fineRepository;
@@ -50,6 +53,41 @@ public class FineService {
     private final JobExecutionLogRepository jobExecutionLogRepository;
     private final FineCalculator fineCalculator;
     private final FineIntegrationGateway integrationGateway;
+    private final TransactionOperations transactionOperations;
+
+    @Autowired
+    public FineService(
+            FineRepository fineRepository,
+            PaymentTransactionRepository paymentTransactionRepository,
+            JobExecutionLogRepository jobExecutionLogRepository,
+            FineCalculator fineCalculator,
+            FineIntegrationGateway integrationGateway,
+            TransactionOperations transactionOperations
+    ) {
+        this.fineRepository = fineRepository;
+        this.paymentTransactionRepository = paymentTransactionRepository;
+        this.jobExecutionLogRepository = jobExecutionLogRepository;
+        this.fineCalculator = fineCalculator;
+        this.integrationGateway = integrationGateway;
+        this.transactionOperations = transactionOperations != null
+                ? transactionOperations
+                : TransactionOperations.withoutTransaction();
+    }
+
+    public FineService(
+            FineRepository fineRepository,
+            PaymentTransactionRepository paymentTransactionRepository,
+            JobExecutionLogRepository jobExecutionLogRepository,
+            FineCalculator fineCalculator,
+            FineIntegrationGateway integrationGateway
+    ) {
+        this(fineRepository, paymentTransactionRepository, jobExecutionLogRepository,
+                fineCalculator, integrationGateway, TransactionOperations.withoutTransaction());
+    }
+
+    public FinePolicyResponse getPolicy() {
+        return fineCalculator.getPolicy();
+    }
 
     public CalculateFineResponse calculatePreview(CalculateFineRequest request) {
         LocalDate referenceDate = request.referenceDate() != null
@@ -71,163 +109,83 @@ public class FineService {
     /**
      * Synchronous settlement called by borrowing-reservation-service (S3) during check-in
      * before library closing time (22:00). Freezes daysLate & amount based on returnedDate.
+     * External S1 lockCard call executes strictly AFTER the DB transaction commits (M5).
      */
-    @Transactional
     public SettleReturnResponse settleReturn(SettleReturnRequest request) {
         FineCalculator.CalculationResult calc = fineCalculator.calculate(request.dueDate(), request.returnedDate());
-        Fine existing = fineRepository.findByLoanId(request.loanId()).orElse(null);
 
-        if (!calc.isFineable()) {
+        CommittedSettlement committed = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Fine existing = fineRepository.findByLoanId(request.loanId()).orElse(null);
+
+            if (!calc.isFineable()) {
+                if (existing != null) {
+                    if (existing.getReturnedDate() == null) {
+                        existing.setReturnedDate(request.returnedDate());
+                        fineRepository.save(existing);
+                    }
+                    return new CommittedSettlement(
+                            new SettleReturnResponse(
+                                    existing.getId(),
+                                    existing.getLoanId(),
+                                    existing.getDaysLate(),
+                                    existing.getAmount(),
+                                    existing.getStatus().name()
+                            ),
+                            false,
+                            null
+                    );
+                }
+                return new CommittedSettlement(
+                        new SettleReturnResponse(null, request.loanId(), calc.daysLate(), 0L, "NO_FINE"),
+                        false,
+                        null
+                );
+            }
+
+            OffsetDateTime now = TimeConstants.now();
             if (existing != null) {
-                if (existing.getReturnedDate() == null) {
-                    existing.setReturnedDate(request.returnedDate());
-                    fineRepository.save(existing);
+                if (existing.getStatus() != FineStatus.UNPAID) {
+                    if (existing.getReturnedDate() == null) {
+                        existing.setReturnedDate(request.returnedDate());
+                        fineRepository.save(existing);
+                    }
+                    return new CommittedSettlement(
+                            new SettleReturnResponse(
+                                    existing.getId(),
+                                    existing.getLoanId(),
+                                    existing.getDaysLate(),
+                                    existing.getAmount(),
+                                    existing.getStatus().name()
+                            ),
+                            false,
+                            null
+                    );
                 }
-                return new SettleReturnResponse(
-                        existing.getId(),
-                        existing.getLoanId(),
-                        existing.getDaysLate(),
-                        existing.getAmount(),
-                        existing.getStatus().name()
-                );
-            }
-            return new SettleReturnResponse(null, request.loanId(), calc.daysLate(), 0L, "NO_FINE");
-        }
 
-        OffsetDateTime now = TimeConstants.now();
-        if (existing != null) {
-            if (existing.getStatus() != FineStatus.UNPAID) {
-                if (existing.getReturnedDate() == null) {
-                    existing.setReturnedDate(request.returnedDate());
-                    fineRepository.save(existing);
-                }
-                return new SettleReturnResponse(
-                        existing.getId(),
-                        existing.getLoanId(),
-                        existing.getDaysLate(),
-                        existing.getAmount(),
-                        existing.getStatus().name()
-                );
-            }
-
-            existing.setReturnedDate(request.returnedDate());
-            existing.setDaysLate(calc.daysLate());
-            existing.setDailyRate(calc.dailyRate());
-            existing.setAmount(calc.amount());
-            existing.setLastCalculatedAt(now);
-            existing.setCardNumber(request.cardNumber());
-            existing.setPatronName(request.patronName());
-            existing.setPatronEmail(request.patronEmail());
-            existing.setBookTitle(request.bookTitle());
-            existing.setCopyBarcode(request.copyBarcode());
-            Fine saved = fineRepository.save(existing);
-            return new SettleReturnResponse(
-                    saved.getId(),
-                    saved.getLoanId(),
-                    saved.getDaysLate(),
-                    saved.getAmount(),
-                    saved.getStatus().name()
-            );
-        }
-
-        Fine newFine = Fine.builder()
-                .loanId(request.loanId())
-                .patronId(request.patronId())
-                .cardNumber(request.cardNumber())
-                .patronName(request.patronName())
-                .patronEmail(request.patronEmail())
-                .bookTitle(request.bookTitle())
-                .copyBarcode(request.copyBarcode())
-                .dueDate(request.dueDate())
-                .returnedDate(request.returnedDate())
-                .daysLate(calc.daysLate())
-                .dailyRate(calc.dailyRate())
-                .replacementFee(0L)
-                .amount(calc.amount())
-                .fineType(FineType.OVERDUE)
-                .status(FineStatus.UNPAID)
-                .lastCalculatedAt(now)
-                .build();
-        Fine saved = fineRepository.save(newFine);
-
-        if (calc.cardLockRequired()) {
-            try {
-                integrationGateway.lockCardForOverdue(saved.getCardNumber());
-            } catch (Exception ex) {
-                log.warn("Failed to lock card {} during settle-return for loan {}: {}",
-                        saved.getCardNumber(), saved.getLoanId(), ex.getMessage());
-            }
-        }
-
-        return new SettleReturnResponse(
-                saved.getId(),
-                saved.getLoanId(),
-                saved.getDaysLate(),
-                saved.getAmount(),
-                saved.getStatus().name()
-        );
-    }
-
-    /**
-     * Synchronous settlement called by borrowing-reservation-service (S3) when a book is reported LOST.
-     * Freezes overdue fine + book replacement fee and sets returnedDate = lostDate so cashier can pay or waive.
-     */
-    @Transactional
-    public SettleReturnResponse settleLost(SettleLostRequest request) {
-        FineCalculator.CalculationResult calc = fineCalculator.calculate(request.dueDate(), request.lostDate());
-        long replacementFee = Math.max(0L, request.replacementFee() != null ? request.replacementFee() : 0L);
-        long totalAmount = calc.amount() + replacementFee;
-
-        Fine existing = fineRepository.findByLoanId(request.loanId()).orElse(null);
-
-        if (totalAmount == 0L) {
-            if (existing != null) {
-                if (existing.getReturnedDate() == null) {
-                    existing.setReturnedDate(request.lostDate());
-                    fineRepository.save(existing);
-                }
-                return new SettleReturnResponse(
-                        existing.getId(),
-                        existing.getLoanId(),
-                        existing.getDaysLate(),
-                        existing.getAmount(),
-                        existing.getStatus().name()
-                );
-            }
-            return new SettleReturnResponse(null, request.loanId(), calc.daysLate(), 0L, "NO_FINE");
-        }
-
-        OffsetDateTime now = TimeConstants.now();
-        Fine saved;
-        if (existing != null) {
-            if (existing.getStatus() != FineStatus.UNPAID) {
-                if (existing.getReturnedDate() == null) {
-                    existing.setReturnedDate(request.lostDate());
-                    fineRepository.save(existing);
-                }
-                return new SettleReturnResponse(
-                        existing.getId(),
-                        existing.getLoanId(),
-                        existing.getDaysLate(),
-                        existing.getAmount(),
-                        existing.getStatus().name()
+                existing.setReturnedDate(request.returnedDate());
+                existing.setDaysLate(calc.daysLate());
+                existing.setDailyRate(calc.dailyRate());
+                existing.setAmount(calc.amount());
+                existing.setLastCalculatedAt(now);
+                existing.setCardNumber(request.cardNumber());
+                existing.setPatronName(request.patronName());
+                existing.setPatronEmail(request.patronEmail());
+                existing.setBookTitle(request.bookTitle());
+                existing.setCopyBarcode(request.copyBarcode());
+                Fine saved = fineRepository.save(existing);
+                return new CommittedSettlement(
+                        new SettleReturnResponse(
+                                saved.getId(),
+                                saved.getLoanId(),
+                                saved.getDaysLate(),
+                                saved.getAmount(),
+                                saved.getStatus().name()
+                        ),
+                        false,
+                        null
                 );
             }
 
-            existing.setReturnedDate(request.lostDate());
-            existing.setDaysLate(calc.daysLate());
-            existing.setDailyRate(calc.dailyRate());
-            existing.setReplacementFee(replacementFee);
-            existing.setAmount(totalAmount);
-            existing.setFineType(FineType.LOST_BOOK);
-            existing.setLastCalculatedAt(now);
-            existing.setCardNumber(request.cardNumber());
-            existing.setPatronName(request.patronName());
-            existing.setPatronEmail(request.patronEmail());
-            existing.setBookTitle(request.bookTitle());
-            existing.setCopyBarcode(request.copyBarcode());
-            saved = fineRepository.save(existing);
-        } else {
             Fine newFine = Fine.builder()
                     .loanId(request.loanId())
                     .patronId(request.patronId())
@@ -237,31 +195,226 @@ public class FineService {
                     .bookTitle(request.bookTitle())
                     .copyBarcode(request.copyBarcode())
                     .dueDate(request.dueDate())
-                    .returnedDate(request.lostDate())
+                    .returnedDate(request.returnedDate())
                     .daysLate(calc.daysLate())
                     .dailyRate(calc.dailyRate())
-                    .replacementFee(replacementFee)
-                    .amount(totalAmount)
-                    .fineType(FineType.LOST_BOOK)
+                    .replacementFee(0L)
+                    .amount(calc.amount())
+                    .fineType(FineType.OVERDUE)
                     .status(FineStatus.UNPAID)
                     .lastCalculatedAt(now)
                     .build();
-            saved = fineRepository.save(newFine);
+            Fine saved = fineRepository.save(newFine);
+
+            return new CommittedSettlement(
+                    new SettleReturnResponse(
+                            saved.getId(),
+                            saved.getLoanId(),
+                            saved.getDaysLate(),
+                            saved.getAmount(),
+                            saved.getStatus().name()
+                    ),
+                    calc.cardLockRequired(),
+                    saved.getCardNumber()
+            );
+        }));
+
+        if (committed.lockCardAfterCommit() && committed.cardNumber() != null) {
+            try {
+                integrationGateway.lockCardForOverdue(committed.cardNumber());
+            } catch (Exception ex) {
+                log.warn("Failed to lock card {} during settle-return for loan {}: {}",
+                        committed.cardNumber(), request.loanId(), ex.getMessage());
+            }
         }
 
-        try {
-            integrationGateway.lockCardForLostBook(saved.getCardNumber());
-        } catch (Exception ex) {
-            log.warn("Failed to lock card {} during settle-lost for loan {}: {}",
-                    saved.getCardNumber(), saved.getLoanId(), ex.getMessage());
+        return committed.response();
+    }
+
+    /**
+     * Synchronous settlement called by borrowing-reservation-service (S3) when a book is reported LOST.
+     * Freezes overdue fine + book replacement fee and sets returnedDate = lostDate so cashier can pay or waive.
+     * External S1 lockCard call executes strictly AFTER the DB transaction commits (M5).
+     */
+    public SettleReturnResponse settleLost(SettleLostRequest request) {
+        FineCalculator.CalculationResult calc = fineCalculator.calculate(request.dueDate(), request.lostDate());
+        long replacementFee = Math.max(0L, request.replacementFee() != null ? request.replacementFee() : 0L);
+        long totalAmount = calc.amount() + replacementFee;
+
+        CommittedSettlement committed = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Fine existing = fineRepository.findByLoanId(request.loanId()).orElse(null);
+
+            if (totalAmount == 0L) {
+                if (existing != null) {
+                    if (existing.getReturnedDate() == null) {
+                        existing.setReturnedDate(request.lostDate());
+                        fineRepository.save(existing);
+                    }
+                    return new CommittedSettlement(
+                            new SettleReturnResponse(
+                                    existing.getId(),
+                                    existing.getLoanId(),
+                                    existing.getDaysLate(),
+                                    existing.getAmount(),
+                                    existing.getStatus().name()
+                            ),
+                            false,
+                            null
+                    );
+                }
+                return new CommittedSettlement(
+                        new SettleReturnResponse(null, request.loanId(), calc.daysLate(), 0L, "NO_FINE"),
+                        false,
+                        null
+                );
+            }
+
+            OffsetDateTime now = TimeConstants.now();
+            Fine saved;
+            if (existing != null) {
+                if (existing.getStatus() != FineStatus.UNPAID) {
+                    if (existing.getReturnedDate() == null) {
+                        existing.setReturnedDate(request.lostDate());
+                        fineRepository.save(existing);
+                    }
+                    return new CommittedSettlement(
+                            new SettleReturnResponse(
+                                    existing.getId(),
+                                    existing.getLoanId(),
+                                    existing.getDaysLate(),
+                                    existing.getAmount(),
+                                    existing.getStatus().name()
+                            ),
+                            false,
+                            null
+                    );
+                }
+
+                existing.setReturnedDate(request.lostDate());
+                existing.setDaysLate(calc.daysLate());
+                existing.setDailyRate(calc.dailyRate());
+                existing.setReplacementFee(replacementFee);
+                existing.setAmount(totalAmount);
+                existing.setFineType(FineType.LOST_BOOK);
+                existing.setLastCalculatedAt(now);
+                existing.setCardNumber(request.cardNumber());
+                existing.setPatronName(request.patronName());
+                existing.setPatronEmail(request.patronEmail());
+                existing.setBookTitle(request.bookTitle());
+                existing.setCopyBarcode(request.copyBarcode());
+                saved = fineRepository.save(existing);
+            } else {
+                Fine newFine = Fine.builder()
+                        .loanId(request.loanId())
+                        .patronId(request.patronId())
+                        .cardNumber(request.cardNumber())
+                        .patronName(request.patronName())
+                        .patronEmail(request.patronEmail())
+                        .bookTitle(request.bookTitle())
+                        .copyBarcode(request.copyBarcode())
+                        .dueDate(request.dueDate())
+                        .returnedDate(request.lostDate())
+                        .daysLate(calc.daysLate())
+                        .dailyRate(calc.dailyRate())
+                        .replacementFee(replacementFee)
+                        .amount(totalAmount)
+                        .fineType(FineType.LOST_BOOK)
+                        .status(FineStatus.UNPAID)
+                        .lastCalculatedAt(now)
+                        .build();
+                saved = fineRepository.save(newFine);
+            }
+
+            return new CommittedSettlement(
+                    new SettleReturnResponse(
+                            saved.getId(),
+                            saved.getLoanId(),
+                            saved.getDaysLate(),
+                            saved.getAmount(),
+                            saved.getStatus().name()
+                    ),
+                    true,
+                    saved.getCardNumber()
+            );
+        }));
+
+        if (committed.lockCardAfterCommit() && committed.cardNumber() != null) {
+            try {
+                integrationGateway.lockCardForLostBook(committed.cardNumber());
+            } catch (Exception ex) {
+                log.warn("Failed to lock card {} during settle-lost for loan {}: {}",
+                        committed.cardNumber(), request.loanId(), ex.getMessage());
+            }
         }
 
-        return new SettleReturnResponse(
-                saved.getId(),
-                saved.getLoanId(),
-                saved.getDaysLate(),
-                saved.getAmount(),
-                saved.getStatus().name()
+        return committed.response();
+    }
+
+    /**
+     * Saga compensating action called by borrowing-reservation-service (S3) when check-in or report-lost
+     * fails to persist the loan closure AFTER S4 already committed settle-return/settle-lost (M1).
+     * Idempotent: safe to retry multiple times from S3's compensation outbox.
+     */
+    public RevertSettlementResponse revertSettlement(Long loanId) {
+        CommittedRevert committed = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Fine existing = fineRepository.findByLoanId(loanId).orElse(null);
+            if (existing == null) {
+                return new CommittedRevert(loanId, null, "NO_OP", false, null);
+            }
+            if (existing.getStatus() != FineStatus.UNPAID) {
+                return new CommittedRevert(loanId, existing.getId(), "ALREADY_SETTLED", false, null);
+            }
+
+            if (existing.getFineType() == FineType.LOST_BOOK) {
+                FineCalculator.CalculationResult overdueCalc =
+                        fineCalculator.calculate(existing.getDueDate(), TimeConstants.today());
+                if (overdueCalc.isFineable()) {
+                    existing.setFineType(FineType.OVERDUE);
+                    existing.setReplacementFee(0L);
+                    existing.setDaysLate(overdueCalc.daysLate());
+                    existing.setDailyRate(overdueCalc.dailyRate());
+                    existing.setAmount(overdueCalc.amount());
+                    existing.setReturnedDate(null);
+                    existing.setLastCalculatedAt(TimeConstants.now());
+                    fineRepository.save(existing);
+                    return new CommittedRevert(loanId, existing.getId(), "REVERTED_TO_OPEN_OVERDUE", false, null);
+                }
+
+                Long patronId = existing.getPatronId();
+                String cardNumber = existing.getCardNumber();
+                Long fineId = existing.getId();
+                fineRepository.delete(existing);
+                fineRepository.flush();
+                long remainingUnpaid = fineRepository.countByPatronIdAndStatus(patronId, FineStatus.UNPAID);
+                return new CommittedRevert(loanId, fineId, "DELETED_NEW_FINE", remainingUnpaid == 0L, cardNumber);
+            }
+
+            if (existing.getReturnedDate() != null) {
+                existing.setReturnedDate(null);
+                existing.setLastCalculatedAt(TimeConstants.now());
+                fineRepository.save(existing);
+                return new CommittedRevert(loanId, existing.getId(), "REVERTED_RETURNED_DATE", false, null);
+            }
+
+            return new CommittedRevert(loanId, existing.getId(), "ALREADY_OPEN", false, null);
+        }));
+
+        boolean cardUnlocked = false;
+        if (committed.unlockCardAfterCommit() && committed.cardNumber() != null) {
+            try {
+                var cardResponse = integrationGateway.unlockCard(committed.cardNumber());
+                cardUnlocked = (cardResponse == null || "ACTIVE".equalsIgnoreCase(cardResponse.status()));
+            } catch (Exception ex) {
+                log.warn("Reverted settlement for loan {}, but failed to unlock card {}: {}",
+                        loanId, committed.cardNumber(), ex.getMessage());
+            }
+        }
+
+        return new RevertSettlementResponse(
+                committed.loanId(),
+                committed.fineId(),
+                committed.outcome(),
+                cardUnlocked
         );
     }
 
@@ -318,33 +471,41 @@ public class FineService {
         return FineResponse.from(fine);
     }
 
-    @Transactional
+    /**
+     * Waives an unpaid fine and unlocks the patron's card strictly AFTER the DB transaction commits (M5).
+     */
     public WaiveFineResponse waiveFine(Long fineId, WaiveFineRequest request, Authentication authentication) {
-        Fine fine = fineRepository.findById(fineId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
-                        "Fine not found with id: " + fineId));
+        String actor = extractActor(authentication);
 
-        if (fine.getStatus() != FineStatus.UNPAID) {
-            throw new ApiException(HttpStatus.CONFLICT, "FINE_ALREADY_SETTLED",
-                    "Fine " + fineId + " is already in status " + fine.getStatus());
-        }
+        CommittedWaive committed = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Fine fine = fineRepository.findById(fineId)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FINE_NOT_FOUND",
+                            "Fine not found with id: " + fineId));
 
-        if (fine.getReturnedDate() == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "LOAN_NOT_RETURNED",
-                    "Overdue book (" + fine.getCopyBarcode() + ") must be checked in before waiving fine " + fineId);
-        }
+            if (fine.getStatus() != FineStatus.UNPAID) {
+                throw new ApiException(HttpStatus.CONFLICT, "FINE_ALREADY_SETTLED",
+                        "Fine " + fineId + " is already in status " + fine.getStatus());
+            }
 
-        fine.setStatus(FineStatus.WAIVED);
-        Fine saved = fineRepository.save(fine);
-        log.info("Fine {} waived by {} with reason: {}", fineId, extractActor(authentication), request.reason());
+            if (fine.getReturnedDate() == null) {
+                throw new ApiException(HttpStatus.CONFLICT, "LOAN_NOT_RETURNED",
+                        "Overdue book (" + fine.getCopyBarcode() + ") must be checked in before waiving fine " + fineId);
+            }
 
-        long remainingUnpaid = fineRepository.countByPatronIdAndStatus(saved.getPatronId(), FineStatus.UNPAID);
+            fine.setStatus(FineStatus.WAIVED);
+            Fine saved = fineRepository.save(fine);
+            log.info("Fine {} waived by {} with reason: {}", fineId, actor, request.reason());
+
+            long remainingUnpaid = fineRepository.countByPatronIdAndStatus(saved.getPatronId(), FineStatus.UNPAID);
+            return new CommittedWaive(FineResponse.from(saved), saved.getCardNumber(), remainingUnpaid);
+        }));
+
         boolean cardUnlocked = false;
         String unlockNote = null;
 
-        if (remainingUnpaid == 0L) {
+        if (committed.remainingUnpaid() == 0L) {
             try {
-                var cardResponse = integrationGateway.unlockCard(saved.getCardNumber());
+                var cardResponse = integrationGateway.unlockCard(committed.cardNumber());
                 if (cardResponse == null || "ACTIVE".equalsIgnoreCase(cardResponse.status())) {
                     cardUnlocked = true;
                 } else {
@@ -354,18 +515,18 @@ public class FineService {
             } catch (CardExpiredException ex) {
                 unlockNote = "CARD_EXPIRED";
             } catch (CardNotFoundException ex) {
-                log.warn("Fine {} waived but card {} was not found in S1", fineId, saved.getCardNumber());
+                log.warn("Fine {} waived but card {} was not found in S1", fineId, committed.cardNumber());
                 unlockNote = "CARD_NOT_FOUND";
             } catch (Exception ex) {
                 log.warn("Fine {} waived but failed to unlock card {}: {}",
-                        fineId, saved.getCardNumber(), ex.getMessage());
+                        fineId, committed.cardNumber(), ex.getMessage());
                 unlockNote = "IDENTITY_SERVICE_UNAVAILABLE";
             }
         } else {
             unlockNote = "REMAINING_UNPAID_FINES";
         }
 
-        return new WaiveFineResponse(FineResponse.from(saved), remainingUnpaid, cardUnlocked, unlockNote);
+        return new WaiveFineResponse(committed.fineResponse(), committed.remainingUnpaid(), cardUnlocked, unlockNote);
     }
 
     @Transactional(readOnly = true)
@@ -430,5 +591,28 @@ public class FineService {
             return principal.username();
         }
         return authentication != null ? authentication.getName() : "system";
+    }
+
+    private record CommittedSettlement(
+            SettleReturnResponse response,
+            boolean lockCardAfterCommit,
+            String cardNumber
+    ) {
+    }
+
+    private record CommittedWaive(
+            FineResponse fineResponse,
+            String cardNumber,
+            long remainingUnpaid
+    ) {
+    }
+
+    private record CommittedRevert(
+            Long loanId,
+            Long fineId,
+            String outcome,
+            boolean unlockCardAfterCommit,
+            String cardNumber
+    ) {
     }
 }

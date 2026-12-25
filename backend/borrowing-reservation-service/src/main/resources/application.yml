@@ -45,6 +45,9 @@ app:
   security:
     jwt-secret: ${JWT_SECRET}
     internal-api-secret: ${INTERNAL_API_SECRET}
+  compensation:
+    enabled: ${COMPENSATION_WORKER_ENABLED:true}
+    poll-interval-ms: ${COMPENSATION_POLL_INTERVAL_MS:30000}
 
 springdoc:
   swagger-ui:

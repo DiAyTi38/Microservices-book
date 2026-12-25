@@ -1,5 +1,6 @@
 package com.pandora.borrowing.service;
 
+import com.pandora.borrowing.client.dto.FinePolicyResponse;
 import com.pandora.borrowing.domain.entity.Loan;
 import com.pandora.borrowing.domain.enums.LoanEffectiveState;
 import com.pandora.borrowing.domain.enums.LoanStatus;
@@ -56,5 +57,20 @@ class LoanStateCalculatorTest {
         assertThat(response.daysLate()).isEqualTo(4L);
         assertThat(response.estimatedFineAmount()).isEqualTo(20_000L);
         assertThat(response.canRenew()).isFalse();
+    }
+
+    @Test
+    void shouldUseDynamicPolicyFromFineServiceWhenConfigured_M4() {
+        FinePolicyProvider customPolicy = FinePolicyProvider.fixed(
+                new FinePolicyResponse(2, 3, 10_000L, 30, 300_000L)
+        );
+        LoanStateCalculator customCalculator = new LoanStateCalculator(customPolicy);
+
+        assertThat(customCalculator.getCardLockThresholdDays()).isEqualTo(3);
+        assertThat(customCalculator.determineActiveState(2)).isEqualTo(LoanEffectiveState.GRACE);
+        assertThat(customCalculator.determineActiveState(3)).isEqualTo(LoanEffectiveState.OVERDUE);
+        assertThat(customCalculator.calculateEstimatedFine(2)).isZero();
+        assertThat(customCalculator.calculateEstimatedFine(3)).isEqualTo(30_000L);
+        assertThat(customCalculator.calculateEstimatedFine(40)).isEqualTo(300_000L);
     }
 }

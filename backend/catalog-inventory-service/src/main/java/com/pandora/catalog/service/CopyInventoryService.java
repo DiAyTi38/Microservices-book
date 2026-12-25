@@ -44,7 +44,7 @@ public class CopyInventoryService {
 
     @Transactional(readOnly = true)
     public List<BookCopyResponse> getCopiesByBookId(Long bookId) {
-        if (!bookRepository.existsById(bookId)) {
+        if (!bookRepository.existsByIdAndDeletedAtIsNull(bookId)) {
             throw new BusinessException(
                     HttpStatus.NOT_FOUND,
                     "BOOK_NOT_FOUND",
@@ -88,7 +88,7 @@ public class CopyInventoryService {
 
     @Transactional
     public BookCopyResponse addCopyToBook(Long bookId, CreateCopyRequest request) {
-        Book book = bookRepository.findById(bookId)
+        Book book = bookRepository.findByIdAndDeletedAtIsNull(bookId)
                 .orElseThrow(() -> new BusinessException(
                         HttpStatus.NOT_FOUND,
                         "BOOK_NOT_FOUND",
@@ -151,6 +151,17 @@ public class CopyInventoryService {
                         HttpStatus.FORBIDDEN,
                         "FORBIDDEN_COPY_TRANSITION",
                         "Only borrowing-reservation-service (INTERNAL) may transition copies into or out of BORROWED"
+                );
+            }
+
+            // M7: Spec v1.1 does not support reservation holds; block placing copies INTO HELD
+            // while still permitting librarians to release legacy HELD copies to AVAILABLE/MAINTENANCE/LOST.
+            if (newStatus == CopyStatus.HELD) {
+                throw new BusinessException(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "HELD_STATUS_NOT_SUPPORTED",
+                        "HELD status is not supported because reservations are disabled in Spec v1.1; "
+                                + "use AVAILABLE, MAINTENANCE, or LOST"
                 );
             }
 
