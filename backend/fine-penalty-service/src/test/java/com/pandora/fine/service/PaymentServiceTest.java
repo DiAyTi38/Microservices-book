@@ -1,5 +1,6 @@
 package com.pandora.fine.service;
 
+import com.pandora.fine.dto.external.CardResponse;
 import com.pandora.fine.dto.request.PayBatchFinesRequest;
 import com.pandora.fine.dto.request.PayFineRequest;
 import com.pandora.fine.dto.response.PayBatchFinesResponse;
@@ -357,5 +358,30 @@ class PaymentServiceTest {
         assertThat(fine1.getStatus()).isEqualTo(FineStatus.UNPAID);
         verify(fineRepository, never()).saveAll(any());
         verify(paymentTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    void payFineShouldReportManualLockRemainsWhenS1KeepsCardLocked_H2() {
+        Fine fine = sampleUnpaidFine();
+        when(fineRepository.findById(1L)).thenReturn(Optional.of(fine));
+        when(paymentTransactionRepository.findByReferenceCode(any())).thenReturn(Optional.empty());
+        when(fineRepository.save(any(Fine.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            tx.setId(30L);
+            return tx;
+        });
+        when(fineRepository.countByPatronIdAndStatus(5L, FineStatus.UNPAID)).thenReturn(0L);
+        when(integrationGateway.unlockCard("PDR-2026-0004")).thenReturn(new CardResponse(
+                4L, "PDR-2026-0004", 5L, "LOCKED",
+                LocalDate.now().minusMonths(6), LocalDate.now().plusMonths(6), "MANUAL_LIBRARIAN_LOCK"
+        ));
+
+        PayFineResponse res = paymentService.payFine(
+                1L, new PayFineRequest(PaymentMethod.CASH, null), librarianAuth);
+
+        assertThat(res.fineStatus()).isEqualTo(FineStatus.PAID);
+        assertThat(res.cardUnlocked()).isFalse();
+        assertThat(res.unlockNote()).isEqualTo("MANUAL_LOCK_REMAINS");
     }
 }

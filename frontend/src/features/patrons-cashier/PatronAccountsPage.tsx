@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Banknote,
+  CalendarPlus,
   CheckCircle2,
   CreditCard,
   Download,
@@ -61,6 +62,10 @@ export function PatronAccountsPage() {
   // Modal Miễn phạt (Waive)
   const [waiveTarget, setWaiveTarget] = useState<FineResponse | null>(null);
   const [waiveReason, setWaiveReason] = useState('');
+
+  // Modal Gia hạn thẻ (H5)
+  const [renewCardModalOpen, setRenewCardModalOpen] = useState(false);
+  const [renewMonths, setRenewMonths] = useState(12);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -148,8 +153,23 @@ export function PatronAccountsPage() {
       toast.success(
         card.status === 'ACTIVE'
           ? `Đã mở khóa thẻ ${card.cardNumber}`
-          : `Đã khóa thẻ ${card.cardNumber}`,
+          : card.lockReason
+            ? `Cập nhật thẻ ${card.cardNumber}: vẫn khóa (${card.lockReason})`
+            : `Đã khóa thẻ ${card.cardNumber}`,
       );
+      refreshAll();
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const renewCardMutation = useMutation({
+    mutationFn: (vars: { cardNumber: string; validityMonths: number }) =>
+      identityApi.renewCard(vars.cardNumber, { validityMonths: vars.validityMonths }),
+    onSuccess: (card) => {
+      toast.success(
+        `Đã gia hạn thẻ ${card.cardNumber} đến ${formatDate(card.expiryDate)} (${card.status})!`,
+      );
+      setRenewCardModalOpen(false);
       refreshAll();
     },
     onError: (err) => toast.error(extractApiError(err).message),
@@ -533,30 +553,49 @@ export function PatronAccountsPage() {
                 </div>
 
                 {focusedPatron.cardNumber && (
-                  <button
-                    type="button"
-                    disabled={toggleCardStatusMutation.isPending}
-                    title={
-                      focusedPatron.cardStatus === 'LOCKED'
-                        ? 'Mở khóa thẻ thủ công'
-                        : 'Khóa thẻ thủ công'
-                    }
-                    onClick={() =>
-                      toggleCardStatusMutation.mutate({
-                        cardNumber: focusedPatron.cardNumber!,
-                        next: focusedPatron.cardStatus === 'LOCKED' ? 'ACTIVE' : 'LOCKED',
-                        reason:
-                          focusedPatron.cardStatus === 'LOCKED' ? null : 'MANUAL_LIBRARIAN_LOCK',
-                      })
-                    }
-                    className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-100"
-                  >
-                    {focusedPatron.cardStatus === 'LOCKED' ? (
-                      <Unlock className="h-4 w-4 text-emerald-600" />
-                    ) : (
-                      <Lock className="h-4 w-4 text-rose-600" />
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={renewCardMutation.isPending}
+                      title="Gia hạn thời hạn thẻ thư viện"
+                      onClick={() => {
+                        setRenewMonths(12);
+                        setRenewCardModalOpen(true);
+                      }}
+                      className={cn(
+                        'rounded-lg border p-2 transition',
+                        focusedPatron.cardStatus === 'EXPIRED'
+                          ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                          : 'border-slate-200 bg-white text-blue-700 hover:bg-blue-50',
+                      )}
+                    >
+                      <CalendarPlus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={toggleCardStatusMutation.isPending}
+                      title={
+                        focusedPatron.cardStatus === 'LOCKED'
+                          ? 'Mở khóa thủ công (không bỏ qua được khóa nợ phạt)'
+                          : 'Khóa thẻ thủ công'
+                      }
+                      onClick={() =>
+                        toggleCardStatusMutation.mutate({
+                          cardNumber: focusedPatron.cardNumber!,
+                          next: focusedPatron.cardStatus === 'LOCKED' ? 'ACTIVE' : 'LOCKED',
+                          reason:
+                            focusedPatron.cardStatus === 'LOCKED' ? null : 'MANUAL_LIBRARIAN_LOCK',
+                        })
+                      }
+                      className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-100"
+                    >
+                      {focusedPatron.cardStatus === 'LOCKED' ? (
+                        <Unlock className="h-4 w-4 text-emerald-600" />
+                      ) : (
+                        <Lock className="h-4 w-4 text-rose-600" />
+                      )}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -888,6 +927,66 @@ export function PatronAccountsPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal Gia hạn thẻ thư viện (H5) */}
+      <Modal
+        open={renewCardModalOpen && Boolean(focusedPatron?.cardNumber)}
+        onClose={() => setRenewCardModalOpen(false)}
+        title="Gia hạn Thẻ Bạn Đọc"
+        subtitle={
+          focusedPatron?.cardNumber
+            ? `${focusedPatron.fullName} · ${focusedPatron.cardNumber} (hiện hết hạn: ${formatDate(focusedPatron.expiryDate)})`
+            : undefined
+        }
+        size="sm"
+      >
+        {focusedPatron?.cardNumber && (
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Thời gian gia hạn thêm
+              </label>
+              <select
+                value={renewMonths}
+                onChange={(e) => setRenewMonths(Number(e.target.value))}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value={6}>+6 tháng</option>
+                <option value={12}>+12 tháng (1 năm)</option>
+                <option value={24}>+24 tháng (2 năm)</option>
+                <option value={36}>+36 tháng (3 năm)</option>
+              </select>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Nếu thẻ đã hết hạn, thời hạn mới tính từ hôm nay và tự động kích hoạt lại <code>ACTIVE</code>{' '}
+                (chỉ cho phép khi không còn khóa do nợ phạt).
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenewCardModalOpen(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={renewCardMutation.isPending}
+                onClick={() =>
+                  renewCardMutation.mutate({
+                    cardNumber: focusedPatron.cardNumber!,
+                    validityMonths: renewMonths,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" />
+                {renewCardMutation.isPending ? 'Đang gia hạn...' : 'Xác nhận gia hạn'}
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

@@ -10,6 +10,7 @@ import type {
   PatronStatsResponse,
   PatronSummaryResponse,
   RegisterRequest,
+  RenewCardRequest,
   UpdateCardStatusRequest,
   UpdateMyProfileRequest,
 } from '@/types/identity';
@@ -78,6 +79,14 @@ export const identityApi = {
   updateCardStatus: async (cardNo: string, payload: UpdateCardStatusRequest) => {
     const { data } = await apiClient.patch<CardResponse>(
       `/api/cards/${encodeURIComponent(cardNo.trim())}/status`,
+      payload,
+    );
+    return data;
+  },
+
+  renewCard: async (cardNo: string, payload: RenewCardRequest) => {
+    const { data } = await apiClient.post<CardResponse>(
+      `/api/cards/${encodeURIComponent(cardNo.trim())}/renew`,
       payload,
     );
     return data;

@@ -81,6 +81,10 @@ export interface UpdateCardStatusRequest {
   lockReason?: string | null;
 }
 
+export interface RenewCardRequest {
+  validityMonths?: number;
+}
+
 export interface UpdateMyProfileRequest {
   fullName: string;
   email: string;

@@ -42,8 +42,8 @@ app:
     borrowing-url: ${BORROWING_SERVICE_URL:http://localhost:8083}
     notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8085}
   security:
-    jwt-secret: ${JWT_SECRET:ChangeMe_JwtSecretKey_AtLeast_32_Characters_Long_2026!}
-    internal-api-secret: ${INTERNAL_API_SECRET:ChangeMe_InternalServiceSecret_2026!}
+    jwt-secret: ${JWT_SECRET}
+    internal-api-secret: ${INTERNAL_API_SECRET}
   fine:
     grace-period-days: 3
     card-lock-threshold-days: 4

@@ -230,8 +230,13 @@ public class PaymentService {
 
         if (remainingUnpaidCount == 0L) {
             try {
-                integrationGateway.unlockCard(cardNumber);
-                cardUnlocked = true;
+                var cardResponse = integrationGateway.unlockCard(cardNumber);
+                if (cardResponse == null || "ACTIVE".equalsIgnoreCase(cardResponse.status())) {
+                    cardUnlocked = true;
+                } else {
+                    cardUnlocked = false;
+                    unlockNote = "MANUAL_LOCK_REMAINS";
+                }
             } catch (CardExpiredException ex) {
                 log.warn("Payment tx={} succeeded, but card {} is EXPIRED and cannot be activated", txId, cardNumber);
                 unlockNote = "CARD_EXPIRED";

@@ -168,7 +168,8 @@ class CopyInventoryServiceTest {
 
         assertThatThrownBy(() -> copyInventoryService.updateCopyStatus(
                 "BC-0001",
-                new UpdateCopyStatusRequest(null, CopyStatus.MAINTENANCE)
+                new UpdateCopyStatusRequest(null, CopyStatus.MAINTENANCE),
+                false
         ))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> {
@@ -176,5 +177,53 @@ class CopyInventoryServiceTest {
                     assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(be.getErrorCode()).isEqualTo("COPY_CURRENTLY_BORROWED");
                 });
+    }
+
+    @Test
+    void librarianCannotTransitionIntoOrOutOfBorrowedEvenWithExpectedStatus() {
+        assertThatThrownBy(() -> copyInventoryService.updateCopyStatus(
+                "BC-0001",
+                new UpdateCopyStatusRequest(CopyStatus.AVAILABLE, CopyStatus.BORROWED),
+                false
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(be.getErrorCode()).isEqualTo("FORBIDDEN_COPY_TRANSITION");
+                });
+
+        assertThatThrownBy(() -> copyInventoryService.updateCopyStatus(
+                "BC-0001",
+                new UpdateCopyStatusRequest(CopyStatus.BORROWED, CopyStatus.AVAILABLE),
+                false
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(be.getErrorCode()).isEqualTo("FORBIDDEN_COPY_TRANSITION");
+                });
+    }
+
+    @Test
+    void librarianCanTransitionBetweenAvailableAndMaintenance() {
+        Book book = Book.builder().id(1L).isbn("9780134685991").title("Effective Java").shelfLocation("Shelf 01").build();
+        BookCopy available = BookCopy.builder()
+                .id(1L)
+                .book(book)
+                .barcode("BC-0001")
+                .status(CopyStatus.AVAILABLE)
+                .build();
+        when(bookCopyRepository.findByBarcodeWithBook("BC-0001")).thenReturn(Optional.of(available));
+        when(bookCopyRepository.saveAndFlush(any(BookCopy.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CopyDetailResponse response = copyInventoryService.updateCopyStatus(
+                "BC-0001",
+                new UpdateCopyStatusRequest(null, CopyStatus.MAINTENANCE),
+                false
+        );
+
+        assertThat(response.status()).isEqualTo("MAINTENANCE");
     }
 }

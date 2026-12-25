@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -49,8 +50,11 @@ public class CopyController {
     @Operation(summary = "Atomically update physical copy status with optimistic expectedCurrentStatus check")
     public ResponseEntity<CopyDetailResponse> updateCopyStatus(
             @PathVariable String barcode,
-            @Valid @RequestBody UpdateCopyStatusRequest request
+            @Valid @RequestBody UpdateCopyStatusRequest request,
+            Authentication authentication
     ) {
-        return ResponseEntity.ok(copyInventoryService.updateCopyStatus(barcode, request));
+        boolean isInternalCaller = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_INTERNAL".equals(a.getAuthority()));
+        return ResponseEntity.ok(copyInventoryService.updateCopyStatus(barcode, request, isInternalCaller));
     }
 }

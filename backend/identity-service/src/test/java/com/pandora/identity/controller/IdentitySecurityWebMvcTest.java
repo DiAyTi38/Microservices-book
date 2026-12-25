@@ -129,7 +129,7 @@ class IdentitySecurityWebMvcTest {
 
     @Test
     void updateCardStatus_withValidInternalSecret_returns200() throws Exception {
-        when(cardService.updateCardStatus(eq("PDR-2026-8899"), any())).thenReturn(new CardResponse(
+        when(cardService.updateCardStatus(eq("PDR-2026-8899"), any(), eq(true))).thenReturn(new CardResponse(
                 1L, "PDR-2026-8899", 2L, "Reader", "r@pandora.local",
                 CardStatus.LOCKED, LocalDate.now(), LocalDate.now().plusMonths(12), "OVERDUE_FINE", OffsetDateTime.now()
         ));
@@ -187,5 +187,36 @@ class IdentitySecurityWebMvcTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.validationErrors.email").exists());
+    }
+
+    @Test
+    void renewCard_forbidsReaderAndAllowsLibrarian_H5() throws Exception {
+        String readerJwt = jwtService.generateToken(
+                new UserPrincipal(2L, "reader1", "", "Reader", "reader1@pandora.local", RoleName.READER),
+                "PDR-2026-0001"
+        );
+        String librarianJwt = jwtService.generateToken(
+                new UserPrincipal(1L, "librarian", "", "Librarian", "l@pandora.local", RoleName.LIBRARIAN),
+                null
+        );
+
+        mockMvc.perform(post("/api/cards/PDR-2026-0001/renew")
+                        .header("Authorization", "Bearer " + readerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"validityMonths\":12}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+
+        when(cardService.renewCard(eq("PDR-2026-0001"), any())).thenReturn(new CardResponse(
+                1L, "PDR-2026-0001", 2L, "Reader", "reader1@pandora.local",
+                CardStatus.ACTIVE, LocalDate.now(), LocalDate.now().plusMonths(12), null, OffsetDateTime.now()
+        ));
+
+        mockMvc.perform(post("/api/cards/PDR-2026-0001/renew")
+                        .header("Authorization", "Bearer " + librarianJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"validityMonths\":12}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
     }
 }

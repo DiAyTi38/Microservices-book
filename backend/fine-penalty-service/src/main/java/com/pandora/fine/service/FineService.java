@@ -344,8 +344,13 @@ public class FineService {
 
         if (remainingUnpaid == 0L) {
             try {
-                integrationGateway.unlockCard(saved.getCardNumber());
-                cardUnlocked = true;
+                var cardResponse = integrationGateway.unlockCard(saved.getCardNumber());
+                if (cardResponse == null || "ACTIVE".equalsIgnoreCase(cardResponse.status())) {
+                    cardUnlocked = true;
+                } else {
+                    cardUnlocked = false;
+                    unlockNote = "MANUAL_LOCK_REMAINS";
+                }
             } catch (CardExpiredException ex) {
                 unlockNote = "CARD_EXPIRED";
             } catch (CardNotFoundException ex) {
